@@ -1,0 +1,22 @@
+# 运行数据（案卷、简历、JD、导出文件、模型配置/API Key）
+data/
+
+# 构建产物与安装包
+客户端/
+发布/
+build_temp/
+dist/
+build/
+*.spec
+
+# 临时文件与截图
+tmp_img/
+tmp_camoufox/
+*.log
+__pycache__/
+*.pyc
+.workbuddy/
+*.miora
+installer/tools/
+
+tmp_*/

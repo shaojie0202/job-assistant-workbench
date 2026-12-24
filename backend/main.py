@@ -1,0 +1,332 @@
+# -*- coding: utf-8 -*-
+"""本地求职工作台：JD 导入/粘贴 → 简历匹配与定向修改 → PDF 导出 → 一对一模拟面试 → 人工判定流转。"""
+
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel
+
+import paths
+import db
+import ai_client
+import ingest
+import resume_editor
+import resume_pdf
+import interview
+
+BASE_DIR = paths.APP_DIR
+FRONTEND_DIR = os.path.join(BASE_DIR, "frontend")
+EXPORT_DIR = paths.data_path("exports")
+
+app = FastAPI(title="智能求职工作台")
+db.init_db()
+os.makedirs(EXPORT_DIR, exist_ok=True)
+
+
+@app.middleware("http")
+async def no_cache(request, call_next):
+    resp = await call_next(request)
+    if request.url.path.startswith(("/static/", "/exports/")) or request.url.path == "/":
+        resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        resp.headers["Pragma"] = "no-cache"
+        resp.headers["Expires"] = "0"
+    return resp
+
+
+class UrlReq(BaseModel):
+    url: str
+
+
+class ImagesReq(BaseModel):
+    images: list[str]
+
+
+class CaseReq(BaseModel):
+    jd_text: str
+    jd_info: dict | None = None
+    jd_source: str = ""
+    jd_files: list | None = None
+
+
+class ResumeReq(BaseModel):
+    resume_text: str
+    resume_source: str = ""
+    resume_files: list | None = None
+    ai: bool = True
+
+
+class StatusReq(BaseModel):
+    status: str
+
+
+class AIConfigReq(BaseModel):
+    provider: str = "local"
+    local: dict | None = None
+    api: dict | None = None
+    keys: dict | None = None
+    temperature: float = 0.3
+
+
+class StorageReq(BaseModel):
+    path: str = ""
+    migrate: bool = True
+
+
+@app.get("/")
+def index():
+    return FileResponse(os.path.join(FRONTEND_DIR, "index.html"))
+
+
+app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
+app.mount("/exports", StaticFiles(directory=EXPORT_DIR), name="exports")
+
+
+# ==================== 模型设置 ====================
+@app.get("/api/providers")
+def providers():
+    cfg = ai_client.load_config()
+    return {
+        "providers": ai_client.list_providers(),
+        "config": cfg,
+        "local_models": ai_client.list_local_models(),
+        "has_vision": ai_client.has_vision(cfg),
+    }
+
+
+@app.get("/api/ai/config")
+def get_ai_config():
+    cfg = ai_client.load_config()
+    safe = dict(cfg)
+    safe["keys"] = {k: ("已配置" if v else "") for k, v in (cfg.get("keys") or {}).items()}
+    if safe.get("api", {}).get("api_key"):
+        safe["api"]["api_key_set"] = True
+        safe["api"]["api_key"] = ""
+    else:
+        safe["api"]["api_key_set"] = False
+    safe["providers"] = ai_client.list_providers()
+    safe["local_models"] = ai_client.list_local_models()
+    safe["has_vision"] = ai_client.has_vision(cfg)
+    return safe
+
+
+@app.post("/api/ai/config")
+def set_ai_config(req: AIConfigReq):
+    if req.provider not in ai_client.PROVIDERS:
+        raise HTTPException(400, "未知模型平台")
+    cfg = ai_client.load_config()
+    cfg["provider"] = req.provider
+    if req.local:
+        cfg["local"].update(req.local)
+    if req.api:
+        for k, v in req.api.items():
+            if k == "api_key" and (v == "" or v is None or v == "已配置"):
+                continue
+            cfg["api"][k] = v
+    if req.keys is not None:
+        for k, v in req.keys.items():
+            if v and v != "已配置":
+                cfg.setdefault("keys", {})[k] = v
+    cfg["temperature"] = req.temperature
+    ai_client.save_config(cfg)
+    return {"ok": True, "config": cfg, "has_vision": ai_client.has_vision(cfg)}
+
+
+@app.post("/api/ai/test")
+def test_ai():
+    return ai_client.test_connection()
+
+
+# ==================== 数据存储位置设置 ====================
+@app.get("/api/storage")
+def get_storage():
+    """当前数据目录、默认目录、是否自定义等。"""
+    return paths.storage_info()
+
+
+@app.post("/api/storage")
+def set_storage(req: StorageReq):
+    """设置自定义数据目录（path 留空则恢复默认）；默认把现有数据复制到新目录。重启后生效。"""
+    try:
+        return paths.apply_storage_dir(req.path, migrate=req.migrate)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except OSError as e:
+        raise HTTPException(500, f"写入设置失败：{e}")
+
+
+@app.post("/api/storage/open")
+def open_storage_dir(req: StorageReq):
+    """在资源管理器中打开指定目录（留空打开当前数据目录）。"""
+    target = (req.path or "").strip() or paths.data_dir()
+    try:
+        os.makedirs(target, exist_ok=True)
+        if os.name == "nt":
+            os.startfile(target)  # noqa: S606 - 本地应用，用户主动点击
+        else:
+            import subprocess
+            subprocess.Popen(["xdg-open", target])
+        return {"ok": True, "path": target}
+    except Exception as e:
+        raise HTTPException(400, f"无法打开目录：{type(e).__name__} {str(e)[:80]}")
+
+
+# ==================== 内容导入 ====================
+@app.post("/api/ingest/file")
+async def ingest_file(file: UploadFile = File(...)):
+    content = await file.read()
+    if len(content) > 20 * 1024 * 1024:
+        raise HTTPException(400, "文件超过 20MB")
+    return ingest.extract_from_file(file.filename or "", content)
+
+
+@app.post("/api/ingest/image")
+def ingest_image(req: ImagesReq):
+    return ingest.extract_from_images(req.images[:8])
+
+
+@app.post("/api/ingest/url")
+def ingest_url(req: UrlReq):
+    return ingest.extract_from_url(req.url)
+
+
+# ==================== 案卷：JD → 简历 → 匹配 → 面试 → 人工判定 ====================
+@app.post("/api/cases")
+def create_case(req: CaseReq):
+    text = (req.jd_text or "").strip()
+    if len(text) < 10:
+        raise HTTPException(400, "JD 内容太短，请导入或粘贴完整职位描述")
+    info = ingest.parse_jd(text, use_ai=True)
+    if req.jd_info:
+        info.update({k: v for k, v in req.jd_info.items() if v})
+    cid = db.create_case(text, info, req.jd_source, req.jd_files)
+    return {"ok": True, "case": db.get_case(cid), "jd_info": info}
+
+
+@app.get("/api/cases")
+def list_cases(status: str = "", limit: int = 100):
+    return {"cases": db.list_cases(status or None, limit), "stats": db.stats()}
+
+
+@app.get("/api/case/{case_id}")
+def get_case(case_id: int):
+    c = db.get_case(case_id)
+    if not c:
+        raise HTTPException(404, "案卷不存在")
+    return c
+
+
+@app.put("/api/case/{case_id}")
+def update_case_info(case_id: int, req: dict):
+    """修改案卷的岗位结构化信息。"""
+    c = db.get_case(case_id)
+    if not c:
+        raise HTTPException(404, "案卷不存在")
+    info = dict(c.get("jd_info") or {})
+    info.update({k: v for k, v in req.items() if v is not None})
+    fields = {"jd_info": info}
+    for k in ("title", "company", "salary", "city"):
+        if k in req:
+            fields[k] = str(req[k] or "")
+    db.update_case(case_id, **fields)
+    return {"ok": True, "case": db.get_case(case_id)}
+
+
+@app.delete("/api/case/{case_id}")
+def delete_case(case_id: int):
+    db.delete_case(case_id)
+    return {"ok": True}
+
+
+@app.post("/api/case/{case_id}/resume")
+def apply_resume(case_id: int, req: ResumeReq):
+    """第二步：导入简历 → 匹配打分 → 针对 JD 定向修改 → 进入待投递。"""
+    c = db.get_case(case_id)
+    if not c:
+        raise HTTPException(404, "案卷不存在")
+    text = (req.resume_text or "").strip()
+    if len(text) < 20:
+        raise HTTPException(400, "简历内容太短，请导入或粘贴完整简历")
+    m = resume_editor.match(c["jd_text"], c.get("jd_info") or {}, text)
+    t = resume_editor.tailor(c["jd_text"], c.get("jd_info") or {}, text, m, use_ai=req.ai)
+    db.update_case(
+        case_id,
+        resume_text=text, resume_source=req.resume_source, resume_files=req.resume_files or [],
+        match_score=m["score"], match_level=m["level"], match_detail=m["detail"],
+        tailored=t["tailored"], tailored_markdown=t["markdown"],
+    )
+    return {
+        "ok": True, "case": db.get_case(case_id), "match": m,
+        "tailored": t["tailored"], "markdown": t["markdown"],
+        "used_ai": t["used_ai"], "ai_error": t.get("ai_error"),
+    }
+
+
+@app.post("/api/case/{case_id}/rematch")
+def rematch(case_id: int):
+    """按当前匹配算法重新计算该案卷的匹配分与命中依据。"""
+    c = db.get_case(case_id)
+    if not c or not c.get("resume_text"):
+        raise HTTPException(400, "请先导入简历")
+    m = resume_editor.match(c["jd_text"], c.get("jd_info") or {}, c["resume_text"])
+    db.update_case(case_id, match_score=m["score"], match_level=m["level"], match_detail=m["detail"])
+    return {"ok": True, "case": db.get_case(case_id), "match": m}
+
+
+@app.post("/api/case/{case_id}/retailor")
+def retailor(case_id: int, ai: bool = True):
+    c = db.get_case(case_id)
+    if not c or not c.get("resume_text"):
+        raise HTTPException(400, "请先导入简历")
+    m = {"score": c.get("match_score"), "level": c.get("match_level"), "detail": c.get("match_detail") or {}}
+    t = resume_editor.tailor(c["jd_text"], c.get("jd_info") or {}, c["resume_text"], m, use_ai=ai)
+    db.update_case(case_id, tailored=t["tailored"], tailored_markdown=t["markdown"])
+    return {"ok": True, "case": db.get_case(case_id), "used_ai": t["used_ai"], "ai_error": t.get("ai_error")}
+
+
+@app.get("/api/case/{case_id}/pdf")
+def export_pdf(case_id: int):
+    c = db.get_case(case_id)
+    if not c or not c.get("tailored"):
+        raise HTTPException(400, "请先完成简历匹配与修改")
+    return {"ok": True, **resume_pdf.export_pdf(c["tailored"], case_id)}
+
+
+@app.get("/api/case/{case_id}/interview")
+def get_interview(case_id: int, ai: bool = True, refresh: bool = False, company: str = ""):
+    """JD（主）+ 联网公司现状（辅）+ 修改后简历素材 → 一对一模拟面试。"""
+    c = db.get_case(case_id)
+    if not c:
+        raise HTTPException(404, "案卷不存在")
+    if not c.get("tailored") and not c.get("resume_text"):
+        raise HTTPException(400, "请先导入简历完成匹配")
+    info = dict(c.get("jd_info") or {})
+    if company and company.strip():
+        info["company"] = company.strip()
+        db.update_case(case_id, company=company.strip(), jd_info=info)
+    tailored = c.get("tailored") or {"target_title": c.get("title", ""), "summary": "", "advantages": [], "experiences": []}
+    result = interview.generate(
+        c["jd_text"], info, tailored, case_id,
+        use_ai=ai, refresh=refresh, force_research=refresh,
+    )
+    db.update_case(case_id, interview=result)
+    return result
+
+
+@app.post("/api/case/{case_id}/status")
+def update_status(case_id: int, req: StatusReq):
+    """人工判定是否进入下一阶段。"""
+    if req.status not in db.ALL_STATUSES:
+        raise HTTPException(400, "无效阶段")
+    db.set_status(case_id, req.status)
+    return {"ok": True, "case": db.get_case(case_id), "stats": db.stats()}
+
+
+# ==================== 看板 ====================
+@app.get("/api/dashboard")
+def dashboard():
+    return {"funnel": db.funnel(), "stats": db.stats(), "cases": db.list_cases(limit=100)}

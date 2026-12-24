@@ -1,0 +1,252 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>智能求职工作台 · JD 匹配与面试速查</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎯</text></svg>">
+<link rel="stylesheet" href="/static/style.css?v=20261224h">
+</head>
+<body>
+<div class="app-shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <span class="logo">🎯</span>
+      <div><h1>智能求职工作台</h1><p>JD · 匹配 · 面试</p></div>
+    </div>
+    <nav class="main-nav">
+      <button class="nav-item active" data-page="dashboard" onclick="switchPage('dashboard')"><span class="ni">📊</span>看板</button>
+      <button class="nav-item" data-page="jd" onclick="switchPage('jd')"><span class="ni">📥</span>JD 导入</button>
+      <button class="nav-item" data-page="match" onclick="switchPage('match')"><span class="ni">📄</span>简历匹配</button>
+      <button class="nav-item" data-page="interview" onclick="switchPage('interview')"><span class="ni">🎤</span>模拟面试</button>
+      <button class="nav-item" data-page="feedback" onclick="switchPage('feedback')"><span class="ni">📮</span>投递反馈</button>
+      <button class="nav-item" data-page="settings" onclick="switchPage('settings')"><span class="ni">⚙️</span>模型设置</button>
+    </nav>
+    <div class="sidebar-foot">
+      <div class="foot-stat">📥 案卷 <b id="footTotal">0</b></div>
+      <div class="foot-stat">📮 待投递 <b id="footWaiting">0</b></div>
+      <div class="foot-stat">🤖 模型 <b id="footProvider">本地</b></div>
+      <div class="foot-tip">本地运行 · 数据不上传</div>
+    </div>
+  </aside>
+
+  <main class="content">
+    <header class="topbar">
+      <div class="topbar-title"><h2 id="pageTitle">工作台看板</h2><p id="pageSub">录入 JD → 匹配简历 → 定向修改 → 模拟面试 → 人工判定</p></div>
+      <div class="stats" id="stats"></div>
+    </header>
+
+    <!-- 页面1：看板 -->
+    <section id="page-dashboard" class="page active">
+      <div class="dash-grid">
+        <div class="card funnel-card">
+          <div class="card-head"><h3>🔻 求职转化漏斗</h3><span class="sub">JD录入 → 简历匹配 → 待投递 → 已投递待面试 → 已面试</span></div>
+          <div id="funnelBox" class="funnel-box"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>📈 阶段概览</h3></div>
+          <div id="stageCards" class="stage-cards"></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>🕒 最近案卷</h3><span class="sub">点击可继续匹配 / 修改 / 模拟面试</span></div>
+        <div id="recentCases" class="recent-box"></div>
+      </div>
+    </section>
+
+    <!-- 页面2：JD 导入 -->
+    <section id="page-jd" class="page">
+      <div class="steps"><span class="step active">① 导入 JD</span><span class="step">② 导入简历并匹配</span><span class="step">③ 导出 PDF</span><span class="step">④ 模拟面试</span><span class="step">⑤ 人工判定</span></div>
+      <div class="card">
+        <div class="card-head"><h3>📥 导入职位描述（JD）</h3><span class="sub">支持 Word / PDF / 网址 / 图片导入，或粘贴文字与图片</span></div>
+        <div class="tabs">
+          <button class="tab active" data-tab="jd-import" onclick="switchTab('jd','jd-import')">📁 导入文件 / 网址</button>
+          <button class="tab" data-tab="jd-paste" onclick="switchTab('jd','jd-paste')">📋 粘贴文字 / 图片</button>
+        </div>
+        <div id="jd-import" class="tab-pane active">
+          <div class="ingest-grid">
+            <div class="ingest-col">
+              <label class="flabel">上传 Word / PDF / 图片 / 文本</label>
+              <div class="upload-zone" onclick="document.getElementById('jdFile').click()">
+                <div class="upload-icon">📄</div>
+                <div>点击选择文件</div>
+                <small>.docx · .pdf · .png/.jpg · .txt/.md（≤20MB）</small>
+              </div>
+              <input type="file" id="jdFile" accept=".docx,.doc,.pdf,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp,.bmp" style="display:none">
+              <div id="jdFileNote" class="note"></div>
+              <label class="flabel" style="margin-top:14px">或从网址读取</label>
+              <div class="inline-row">
+                <input type="text" id="jdUrl" placeholder="https://... 招聘详情页">
+                <button class="btn ghost" id="jdUrlBtn">读取网址</button>
+              </div>
+              <div id="jdUrlNote" class="note"></div>
+            </div>
+            <div class="ingest-col">
+              <label class="flabel">JD 文本（可编辑核对）</label>
+              <textarea id="jdText" class="big-text" placeholder="导入或粘贴后，JD 正文会显示在这里，可直接修改补充"></textarea>
+              <div class="row-end"><span id="jdChars" class="muted">0 字</span><button class="btn ghost" id="jdClearBtn">清空</button></div>
+            </div>
+          </div>
+        </div>
+        <div id="jd-paste" class="tab-pane">
+          <div class="paste-hint">💡 直接 <b>Ctrl+V</b> 粘贴文字或截图；也可选择图片识别。</div>
+          <div id="jdPasteZone" class="paste-zone" contenteditable="true" data-placeholder="在此粘贴 JD 文字或截图（Ctrl+V）..."></div>
+          <div class="inline-row" style="margin-top:10px">
+            <button class="btn ghost" onclick="document.getElementById('jdPasteImg').click()">🖼️ 选择图片识别</button>
+            <input type="file" id="jdPasteImg" accept="image/*" multiple style="display:none">
+            <button class="btn ghost" id="jdPasteToText">同步到 JD 文本</button>
+          </div>
+          <div id="jdPasteNote" class="note"></div>
+        </div>
+        <div class="card-foot">
+          <button id="createCaseBtn" class="btn primary">✓ 解析岗位信息并创建案卷</button>
+          <span id="jdResult" class="note"></span>
+        </div>
+      </div>
+      <div class="card" id="jdInfoCard" style="display:none">
+        <div class="card-head"><h3>🏷️ 已解析岗位信息</h3><span class="sub">可直接修改后保存</span></div>
+        <div class="info-grid" id="jdInfoGrid"></div>
+        <div class="row-end" style="margin-top:12px">
+          <button class="btn ghost" id="saveJdInfoBtn">保存修改</button>
+          <button class="btn primary" onclick="switchPage('match')">下一步：导入简历 →</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- 页面3：简历匹配 -->
+    <section id="page-match" class="page">
+      <div class="steps"><span class="step">① 导入 JD</span><span class="step active">② 导入简历并匹配</span><span class="step">③ 导出 PDF</span><span class="step">④ 模拟面试</span><span class="step">⑤ 人工判定</span></div>
+      <div class="card">
+        <div class="card-head"><h3>🎯 选择案卷</h3><span class="sub">每个案卷对应一份 JD</span></div>
+        <div class="inline-row">
+          <select id="matchCaseSelect" style="flex:1"></select>
+          <button class="btn ghost" onclick="switchPage('jd')">+ 新建 JD 案卷</button>
+        </div>
+        <div id="matchJdSummary" class="jd-summary"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>📄 导入简历并定向修改</h3><span class="sub">匹配打分 · 按 JD 针对性修改 · 不虚构经历</span></div>
+        <div class="tabs">
+          <button class="tab active" data-tab="res-import" onclick="switchTab('res','res-import')">📁 导入简历文件 / 网址</button>
+          <button class="tab" data-tab="res-paste" onclick="switchTab('res','res-paste')">📋 粘贴文字 / 图片</button>
+        </div>
+        <div id="res-import" class="tab-pane active">
+          <div class="ingest-grid">
+            <div class="ingest-col">
+              <label class="flabel">上传简历 Word / PDF / 图片 / 文本</label>
+              <div class="upload-zone" onclick="document.getElementById('resFile').click()">
+                <div class="upload-icon">📝</div>
+                <div>点击选择简历文件</div>
+                <small>.docx · .pdf · .png/.jpg · .txt/.md（≤20MB）</small>
+              </div>
+              <input type="file" id="resFile" accept=".docx,.doc,.pdf,.txt,.md,.markdown,.png,.jpg,.jpeg,.webp,.bmp" style="display:none">
+              <div id="resFileNote" class="note"></div>
+              <label class="flabel" style="margin-top:14px">或在线简历网址</label>
+              <div class="inline-row">
+                <input type="text" id="resUrl" placeholder="https://... 在线简历页">
+                <button class="btn ghost" id="resUrlBtn">读取网址</button>
+              </div>
+              <div id="resUrlNote" class="note"></div>
+            </div>
+            <div class="ingest-col">
+              <label class="flabel">简历文本（可编辑核对）</label>
+              <textarea id="resText" class="big-text" placeholder="导入或粘贴后，简历内容会显示在这里，可直接修改补充"></textarea>
+              <div class="row-end"><span id="resChars" class="muted">0 字</span><button class="btn ghost" id="resClearBtn">清空</button></div>
+            </div>
+          </div>
+        </div>
+        <div id="res-paste" class="tab-pane">
+          <div class="paste-hint">💡 直接 <b>Ctrl+V</b> 粘贴简历文字或截图；图片支持本地离线 OCR 识别。</div>
+          <div id="resPasteZone" class="paste-zone" contenteditable="true" data-placeholder="在此粘贴简历文字或截图（Ctrl+V）..."></div>
+          <div class="inline-row" style="margin-top:10px">
+            <button class="btn ghost" onclick="document.getElementById('resPasteImg').click()">🖼️ 选择图片识别</button>
+            <input type="file" id="resPasteImg" accept="image/*" multiple style="display:none">
+            <button class="btn ghost" id="resPasteToText">同步到简历文本</button>
+          </div>
+          <div id="resPasteNote" class="note"></div>
+        </div>
+        <div class="card-foot">
+          <button id="doMatchBtn" class="btn primary">⚡ 匹配打分并针对 JD 修改简历</button>
+          <span id="matchResultNote" class="note"></span>
+        </div>
+      </div>
+      <div id="matchResult" style="display:none">
+        <div class="card">
+          <div class="card-head"><h3>📊 匹配分析</h3><span class="head-actions"><span id="matchAiBadge"></span><button class="btn ghost sm" id="rematchBtn">🔄 重新匹配评分</button></span></div>
+          <div id="matchScoreBox"></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>✍️ 针对 JD 修改后的简历</h3><span class="sub">仅重组真实素材 · 进入「待投递」</span></div>
+          <div class="row-end" style="margin-bottom:12px">
+            <button class="btn ghost" id="retailorBtn">🔄 重新修改</button>
+            <button class="btn ghost" id="exportPdfBtn">📄 导出 PDF 版本</button>
+            <button class="btn primary" id="goInterviewBtn">🎤 进入模拟面试 →</button>
+          </div>
+          <div id="tailoredBox" class="tailored-box"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 页面4：模拟面试（一页速查，含模拟答案） -->
+    <section id="page-interview" class="page">
+      <div class="sheet-toolbar no-print">
+        <div class="sheet-tool-left">
+          <label>选择案卷</label>
+          <select id="interviewCaseSelect"></select>
+          <button id="interviewRegenBtn" class="btn ghost">🔄 重新生成</button>
+        </div>
+        <div class="sheet-tool-right">
+          <span class="sheet-tip">📌 问题 + 模拟答案一页速查，面试时照着看</span>
+          <button id="sheetPrintBtn" class="btn primary">🖨️ 打印 / 存为PDF</button>
+        </div>
+      </div>
+      <div id="sheetBody" class="sheet-body">
+        <div class="ai-loading"><div class="spinner"></div>正在准备一对一模拟面试速查...</div>
+      </div>
+    </section>
+
+    <!-- 页面5：投递反馈（人工判定） -->
+    <section id="page-feedback" class="page">
+      <div class="feedback-tip">💡 全流程由<b>人工判定</b>流转：简历修改后进入<b>待投递</b>；投递后人工判定进入<b>已投递待面试</b>；面试后判定进入<b>已面试</b>。修改后简历与模拟面试跟随案卷移动。</div>
+      <div id="feedbackBoard" class="feedback-board"></div>
+    </section>
+
+    <!-- 页面6：模型设置 -->
+    <section id="page-settings" class="page">
+      <div class="card">
+        <div class="card-head"><h3>🤖 模型平台</h3><span class="sub">默认本地模型，兼容千问 / DeepSeek / 豆包 / Kimi 等主流 API</span></div>
+        <div id="providerGrid" class="provider-grid"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>⚙️ 当前平台配置</h3><span id="visionStatus" class="muted"></span></div>
+        <div id="providerConfig" class="provider-config"></div>
+        <div class="field" style="max-width:260px"><label>创造性（温度）<span id="tempVal">0.3</span></label><input type="range" id="aiTemp" min="0" max="1" step="0.1" value="0.3"></div>
+        <div class="row-end" style="margin-top:14px">
+          <button id="aiSaveBtn" class="btn primary">保存设置</button>
+          <button id="aiTestBtn" class="btn ghost">测试连接</button>
+          <span id="aiTestResult" class="note"></span>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>📁 文件存储位置</h3><span class="sub">案卷、简历、导出 PDF、缓存与模型配置的保存目录；修改后重启应用生效</span></div>
+        <div id="storageInfo" class="storage-info"></div>
+        <div class="field" style="max-width:620px;margin-top:12px">
+          <label>新的存储目录（绝对路径；留空表示恢复默认）</label>
+          <input id="storagePath" placeholder="例如 D:\JobAssistantData 或 E:\求职数据">
+        </div>
+        <label class="storage-chk"><input type="checkbox" id="storageMigrate" checked> 同时把现有数据（案卷库、导出文件、配置）复制到新目录</label>
+        <div class="row-end" style="margin-top:12px">
+          <button id="storageSaveBtn" class="btn primary">保存位置</button>
+          <button id="storageResetBtn" class="btn ghost">恢复默认位置</button>
+          <button id="storageOpenBtn" class="btn ghost">打开当前目录</button>
+          <span id="storageResult" class="note"></span>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+<div id="overlay" class="overlay" style="display:none"></div>
+<div id="toast" class="toast"></div>
+<script src="/static/app.js?v=20261224h"></script>
+</body>
+</html>
