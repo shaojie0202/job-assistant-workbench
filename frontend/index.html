@@ -17,7 +17,8 @@
     <nav class="main-nav">
       <button class="nav-item active" data-page="dashboard" onclick="switchPage('dashboard')"><span class="ni">📊</span>看板</button>
       <button class="nav-item" data-page="jd" onclick="switchPage('jd')"><span class="ni">📥</span>JD 导入</button>
-      <button class="nav-item" data-page="match" onclick="switchPage('match')"><span class="ni">📄</span>简历匹配</button>
+      <button class="nav-item" data-page="resume" onclick="switchPage('resume')"><span class="ni">📝</span>简历导入</button>
+      <button class="nav-item" data-page="match" onclick="switchPage('match')"><span class="ni">🎯</span>简历匹配</button>
       <button class="nav-item" data-page="interview" onclick="switchPage('interview')"><span class="ni">🎤</span>模拟面试</button>
       <button class="nav-item" data-page="feedback" onclick="switchPage('feedback')"><span class="ni">📮</span>投递反馈</button>
       <button class="nav-item" data-page="settings" onclick="switchPage('settings')"><span class="ni">⚙️</span>设置</button>
@@ -54,10 +55,10 @@
       </div>
     </section>
 
-    <!-- 页面2：JD 导入 -->
+    <!-- 页面2：JD 导入与重点抽取 -->
     <section id="page-jd" class="page">
-      <div class="steps"><span class="step active">① 导入 JD</span><span class="step">② 导入简历并匹配</span><span class="step">③ 导出 PDF</span><span class="step">④ 模拟面试</span><span class="step">⑤ 人工判定</span></div>
-      <div class="card">
+      <div class="steps"><span class="step active">① JD 导入与重点抽取</span><span class="step">② 简历导入与识别</span><span class="step">③ 简历匹配</span><span class="step">④ 模拟面试</span><span class="step">⑤ 投递反馈</span></div>
+      <div class="card" id="tabgroup-jd">
         <div class="card-head"><h3>📥 导入职位描述（JD）</h3><span class="sub">支持 Word / PDF / 网址 / 图片导入，或粘贴文字与图片</span></div>
         <div class="tabs">
           <button class="tab active" data-tab="jd-import" onclick="switchTab('jd','jd-import')">📁 导入文件 / 网址</button>
@@ -99,33 +100,30 @@
           <div id="jdPasteNote" class="note"></div>
         </div>
         <div class="card-foot">
-          <button id="createCaseBtn" class="btn primary">✓ 解析岗位信息并创建案卷</button>
+          <button id="createCaseBtn" class="btn primary">✓ 抽取岗位重点并保存</button>
           <span id="jdResult" class="note"></span>
         </div>
       </div>
       <div class="card" id="jdInfoCard" style="display:none">
-        <div class="card-head"><h3>🏷️ 已解析岗位信息</h3><span class="sub">可直接修改后保存</span></div>
+        <div class="card-head"><h3>🏷️ 岗位重点抽取结果</h3><span class="sub">可直接修改后保存</span></div>
         <div class="info-grid" id="jdInfoGrid"></div>
+        <div id="jdInfoExtra" class="jd-extra"></div>
         <div class="row-end" style="margin-top:12px">
           <button class="btn ghost" id="saveJdInfoBtn">保存修改</button>
-          <button class="btn primary" onclick="switchPage('match')">下一步：导入简历 →</button>
+          <button class="btn primary" onclick="switchPage('resume')">下一步：简历导入 →</button>
         </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>🗂️ 已抽取岗位库</h3><span class="sub">点击任意岗位查看/修改重点，或在「简历匹配」中任选一个岗位</span></div>
+        <div id="jdLibrary" class="library-list"></div>
       </div>
     </section>
 
-    <!-- 页面3：简历匹配 -->
-    <section id="page-match" class="page">
-      <div class="steps"><span class="step">① 导入 JD</span><span class="step active">② 导入简历并匹配</span><span class="step">③ 导出 PDF</span><span class="step">④ 模拟面试</span><span class="step">⑤ 人工判定</span></div>
-      <div class="card">
-        <div class="card-head"><h3>🎯 选择案卷</h3><span class="sub">每个案卷对应一份 JD</span></div>
-        <div class="inline-row">
-          <select id="matchCaseSelect" style="flex:1"></select>
-          <button class="btn ghost" onclick="switchPage('jd')">+ 新建 JD 案卷</button>
-        </div>
-        <div id="matchJdSummary" class="jd-summary"></div>
-      </div>
-      <div class="card">
-        <div class="card-head"><h3>📄 导入简历并定向修改</h3><span class="sub">匹配打分 · 按 JD 针对性修改 · 不虚构经历</span></div>
+    <!-- 页面3：简历导入与识别 -->
+    <section id="page-resume" class="page">
+      <div class="steps"><span class="step done">① JD 导入与重点抽取</span><span class="step active">② 简历导入与识别</span><span class="step">③ 简历匹配</span><span class="step">④ 模拟面试</span><span class="step">⑤ 投递反馈</span></div>
+      <div class="card" id="tabgroup-res">
+        <div class="card-head"><h3>📝 导入简历</h3><span class="sub">支持 Word / PDF / 网址 / 图片导入，或粘贴文字与图片</span></div>
         <div class="tabs">
           <button class="tab active" data-tab="res-import" onclick="switchTab('res','res-import')">📁 导入简历文件 / 网址</button>
           <button class="tab" data-tab="res-paste" onclick="switchTab('res','res-paste')">📋 粘贴文字 / 图片</button>
@@ -165,6 +163,44 @@
           </div>
           <div id="resPasteNote" class="note"></div>
         </div>
+        <div class="card-foot">
+          <button id="parseResumeBtn" class="btn primary">🔍 识别简历并保存</button>
+          <span id="resParseResult" class="note"></span>
+        </div>
+      </div>
+      <div class="card" id="resumeInfoCard" style="display:none">
+        <div class="card-head"><h3>🔍 简历识别结果</h3><span class="sub">识别出的关键信息可修改后保存</span></div>
+        <div class="info-grid" id="resumeInfoGrid"></div>
+        <div id="resumeInfoExtra" class="jd-extra"></div>
+        <div class="row-end" style="margin-top:12px">
+          <button class="btn ghost" id="saveResumeInfoBtn">保存修改</button>
+          <button class="btn primary" onclick="switchPage('match')">下一步：简历匹配 →</button>
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>🗂️ 已识别简历库</h3><span class="sub">点击任意简历查看/修改识别结果，或在「简历匹配」中任选一份简历</span></div>
+        <div id="resumeLibrary" class="library-list"></div>
+      </div>
+    </section>
+
+    <!-- 页面4：简历匹配（岗位 + 简历任选） -->
+    <section id="page-match" class="page">
+      <div class="steps"><span class="step done">① JD 导入与重点抽取</span><span class="step done">② 简历导入与识别</span><span class="step active">③ 简历匹配</span><span class="step">④ 模拟面试</span><span class="step">⑤ 投递反馈</span></div>
+      <div class="card">
+        <div class="card-head"><h3>🎯 选择岗位（已抽取重点）</h3><span class="sub">来自「JD 导入」的岗位库</span></div>
+        <div class="inline-row">
+          <select id="matchCaseSelect" style="flex:1"></select>
+          <button class="btn ghost" onclick="switchPage('jd')">+ 去导入 JD</button>
+        </div>
+        <div id="matchJdSummary" class="jd-summary"></div>
+      </div>
+      <div class="card">
+        <div class="card-head"><h3>📝 选择简历（已识别）</h3><span class="sub">来自「简历导入」的简历库；两者可自由组合匹配</span></div>
+        <div class="inline-row">
+          <select id="matchResumeSelect" style="flex:1"></select>
+          <button class="btn ghost" onclick="switchPage('resume')">+ 去导入简历</button>
+        </div>
+        <div id="matchResumeSummary" class="jd-summary"></div>
         <div class="card-foot">
           <button id="doMatchBtn" class="btn primary">⚡ 匹配打分并针对 JD 修改简历</button>
           <span id="matchResultNote" class="note"></span>
@@ -274,6 +310,6 @@
 </div>
 <div id="overlay" class="overlay" style="display:none"></div>
 <div id="toast" class="toast"></div>
-<script src="/static/app.js?v=20261225c"></script>
+<script src="/static/app.js?v=20261225e"></script>
 </body>
 </html>

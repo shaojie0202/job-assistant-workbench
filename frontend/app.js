@@ -3,7 +3,9 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 
 let casesCache = [];
+let resumesCache = [];
 let currentCaseId = null;
+let currentResumeId = null;
 let aiConfig = null;
 let providersMeta = [];
 let localModels = [];
@@ -12,8 +14,9 @@ let interviewCaseId = null;
 
 const PAGE_TITLES = {
   dashboard: ['工作台看板', '录入 JD → 匹配简历 → 定向修改 → 模拟面试 → 人工判定'],
-  jd: ['JD 导入', 'Word / PDF / 网址 / 图片导入，或粘贴文字与图片'],
-  match: ['简历匹配与定向修改', '导入简历 · 匹配打分 · 按 JD 修改 · 导出 PDF'],
+  jd: ['JD 导入与重点抽取', '导入 JD → 抽取岗位重点 → 存入岗位库'],
+  resume: ['简历导入与识别', '导入简历 → 识别关键信息 → 存入简历库'],
+  match: ['简历匹配', '任选「已抽取岗位」与「已识别简历」→ 匹配打分与定向修改'],
   interview: ['模拟面试速查', 'JD + 修改后简历一对一问答与模拟答案'],
   feedback: ['投递反馈', '人工判定：待投递 → 已投递待面试 → 已面试'],
   settings: ['模型设置', '默认本地模型，兼容千问 / DeepSeek / 豆包 / Kimi'],
@@ -47,6 +50,7 @@ function switchPage(page) {
   $('pageSub').textContent = t[1] || '';
   if (page === 'dashboard') loadDashboard();
   if (page === 'jd') loadCases(true);
+  if (page === 'resume') loadResumePage();
   if (page === 'match') loadMatchPage();
   if (page === 'interview') loadInterviewSheet();
   if (page === 'feedback') loadFeedback();
@@ -54,8 +58,10 @@ function switchPage(page) {
 }
 
 function switchTab(group, tab) {
-  document.querySelectorAll(`#page-${group} .tab`).forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
-  document.querySelectorAll(`#page-${group} .tab-pane`).forEach(p => p.classList.toggle('active', p.id === tab));
+  const root = document.getElementById('tabgroup-' + group) || document.getElementById('page-' + group);
+  if (!root) return;
+  root.querySelectorAll('.tab').forEach(b => b.classList.toggle('active', b.dataset.tab === tab));
+  root.querySelectorAll('.tab-pane').forEach(p => p.classList.toggle('active', p.id === tab));
 }
 
 function setNote(id, msg, err = false) {
@@ -201,6 +207,7 @@ async function loadCases(silent = false) {
     const d = await api('/api/cases');
     casesCache = d.cases || [];
     renderFoot(d.stats);
+    renderJdLibrary();
     return casesCache;
   } catch (e) {
     toast('加载案卷失败：' + e.message, true);
@@ -260,25 +267,25 @@ async function loadDashboard() {
 function goStage(status) { window._stageFilter = status; switchPage('feedback'); }
 function openCase(id) { currentCaseId = id; switchPage('match'); }
 
-// ==================== JD 导入 ====================
+// ==================== JD 导入与重点抽取 ====================
 $('createCaseBtn').onclick = async () => {
   if ($('jd-paste').classList.contains('active')) $('jdPasteToText').click();
   const text = $('jdText').value.trim();
   if (text.length < 10) return toast('请先导入或粘贴 JD 内容', true);
-  setNote('jdResult', '正在解析岗位信息...');
+  setNote('jdResult', '正在抽取岗位重点...');
   try {
     const r = await api('/api/cases', {
       method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({jd_text: text, jd_source: 'manual', jd_files: []})
     });
     currentCaseId = r.case.id;
-    setNote('jdResult', `✓ 案卷 #${r.case.id} 已创建`);
-    toast(`✓ JD 案卷 #${r.case.id} 已创建`);
+    setNote('jdResult', `✓ 岗位重点已抽取并保存（#${r.case.id}）`);
+    toast(`✓ 岗位重点已保存（#${r.case.id}）`);
     renderJdInfo(r.case);
-    loadCases(true);
+    await loadCases(true);
   } catch (e) {
-    setNote('jdResult', '创建失败：' + e.message, true);
-    toast('创建失败：' + e.message, true);
+    setNote('jdResult', '抽取失败：' + e.message, true);
+    toast('抽取失败：' + e.message, true);
   }
 };
 
@@ -293,6 +300,13 @@ function renderJdInfo(c) {
     <div class="field"><label>城市</label><input id="infoCity" value="${esc(info.city || '')}"></div>
     <div class="field" style="grid-column:1/-1"><label>核心技能关键词</label><input id="infoSkills" value="${esc((info.skills || []).join('、'))}"></div>
     <div class="field" style="grid-column:1/-1"><label>一句话概述</label><input id="infoSummary" value="${esc(info.summary || '')}"></div>`;
+  const skills = info.skills || [];
+  const reqs = info.requirements || [];
+  $('jdInfoExtra').innerHTML = `
+    <div><b>核心技能关键词：</b>${skills.length ? skills.map(s => `<span class="tag hit">${esc(s)}</span>`).join(' ') : '—'}</div>
+    ${reqs.length ? `<div style="margin-top:8px"><b>关键任职要求：</b><ul>${reqs.slice(0, 8).map(r => `<li>${esc(r)}</li>`).join('')}</ul></div>` : ''}
+    ${info.summary ? `<div style="margin-top:8px"><b>一句话概述：</b>${esc(info.summary)}</div>` : ''}`;
+  renderJdLibrary();
 }
 
 $('saveJdInfoBtn').onclick = async () => {
@@ -308,40 +322,210 @@ $('saveJdInfoBtn').onclick = async () => {
     await api(`/api/case/${id}`, {
       method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(info)
     });
-    toast('✓ 岗位信息已保存');
-    loadCases(true);
+    toast('✓ 岗位重点已保存');
+    await loadCases(true);
   } catch (e) { toast('保存失败：' + e.message, true); }
 };
 
-// ==================== 简历匹配 ====================
-async function loadMatchPage() {
-  const cases = await loadCases(true);
-  const sel = $('matchCaseSelect');
-  sel.innerHTML = caseOptions(cases, '请选择一份 JD 案卷');
-  if (currentCaseId && cases.some(c => c.id === currentCaseId)) sel.value = String(currentCaseId);
-  else if (cases.length) { sel.value = String(cases[0].id); currentCaseId = cases[0].id; }
+function renderJdLibrary() {
+  const box = $('jdLibrary');
+  if (!box) return;
+  const list = casesCache || [];
+  if (!list.length) { box.innerHTML = '<div class="empty small">暂无已抽取岗位，请先在上方导入 JD</div>'; return; }
+  const active = Number($('jdInfoCard').dataset.id);
+  box.innerHTML = list.map(c => {
+    const info = c.jd_info || {};
+    const skills = (info.skills || []).slice(0, 5).join('、');
+    return `<div class="library-item ${active === c.id ? 'selected' : ''}" data-id="${c.id}">
+      <div class="lib-main">
+        <div class="lib-title">🎯 ${esc(c.title || '未命名岗位')} ${c.company ? `<span class="tag">${esc(c.company)}</span>` : ''} <span class="tag">${esc(c.status || '待投递')}</span></div>
+        <div class="lib-sub">${esc([c.city, c.salary, skills].filter(Boolean).join(' · ') || '未提取到重点，可点开补充')}</div>
+      </div>
+      <button class="lib-del" data-del="${c.id}" title="删除该岗位">删除</button>
+    </div>`;
+  }).join('');
+  box.querySelectorAll('.library-item').forEach(el => el.onclick = (e) => {
+    if (e.target.dataset.del) return;
+    const c = casesCache.find(x => x.id === parseInt(el.dataset.id));
+    if (c) { currentCaseId = c.id; renderJdInfo(c); toast(`已载入岗位 #${c.id} 的重点`); }
+  });
+  box.querySelectorAll('.lib-del').forEach(btn => btn.onclick = async (e) => {
+    e.stopPropagation();
+    const id = parseInt(btn.dataset.del);
+    if (!confirm(`确定删除岗位 #${id} 及其匹配记录？`)) return;
+    try {
+      await api(`/api/case/${id}`, {method: 'DELETE'});
+      if (Number($('jdInfoCard').dataset.id) === id) $('jdInfoCard').style.display = 'none';
+      await loadCases(true);
+      toast('✓ 已删除');
+    } catch (err) { toast('删除失败：' + err.message, true); }
+  });
+}
+
+// ==================== 简历导入与识别 ====================
+async function loadResumes(silent = false) {
+  try {
+    const d = await api('/api/resumes');
+    resumesCache = d.resumes || [];
+    renderResumeLibrary();
+    return resumesCache;
+  } catch (e) {
+    if (!silent) toast('加载简历库失败：' + e.message, true);
+    return [];
+  }
+}
+
+async function loadResumePage() {
+  await loadResumes(true);
   cancelIngest('res');
+}
+
+$('parseResumeBtn').onclick = async () => {
+  if (_ingestPending.res) return toast('简历正在导入解析中，请稍候', true);
+  if ($('res-paste').classList.contains('active')) $('resPasteToText').click();
+  const text = $('resText').value.trim();
+  if (text.length < 20) return toast('请先导入或粘贴简历内容', true);
+  setNote('resParseResult', '正在识别简历关键信息...');
+  try {
+    const r = await api('/api/resumes', {
+      method: 'POST', headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({text, source: 'manual', files: [], ai: true})
+    });
+    currentResumeId = r.resume.id;
+    setNote('resParseResult', `✓ 简历 #${r.resume.id} 已识别并保存`);
+    toast(`✓ 简历已识别并保存（#${r.resume.id}）`);
+    renderResumeInfo(r.resume);
+    await loadResumes(true);
+  } catch (e) {
+    setNote('resParseResult', '识别失败：' + e.message, true);
+    toast('识别失败：' + e.message, true);
+  }
+};
+
+function renderResumeInfo(r) {
+  $('resumeInfoCard').style.display = 'block';
+  $('resumeInfoCard').dataset.id = r.id;
+  const i = r.info || {};
+  $('resumeInfoGrid').innerHTML = `
+    <div class="field"><label>姓名 / 称呼</label><input id="rInfoName" value="${esc(i.name || '')}" placeholder="未识别可手动填写"></div>
+    <div class="field"><label>岗位 / 职位</label><input id="rInfoTitle" value="${esc(i.title || '')}"></div>
+    <div class="field"><label>工作年限</label><input id="rInfoYears" value="${esc(i.years || '')}"></div>
+    <div class="field"><label>技能关键词</label><input id="rInfoSkills" value="${esc((i.skills || []).join('、'))}"></div>`;
+  const ul = arr => arr && arr.length ? `<ul>${arr.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '—';
+  $('resumeInfoExtra').innerHTML = `
+    <div><b>一句话概述：</b>${esc(i.summary || '') || '—'}</div>
+    <div style="margin-top:6px"><b>识别到的公司：</b>${esc((i.companies || []).join('、') || '—')}</div>
+    <div style="margin-top:6px"><b>教育背景：</b>${esc((i.education || []).join('；') || '—')}</div>
+    ${(i.highlights || []).length ? `<div style="margin-top:6px"><b>量化亮点：</b>${ul(i.highlights)}</div>` : ''}
+    <details style="margin-top:8px"><summary>查看识别后的简历全文（${(r.text || '').length} 字）</summary><div class="jd-box">${esc(r.text || '').replace(/\n/g, '<br>')}</div></details>`;
+  renderResumeLibrary();
+}
+
+$('saveResumeInfoBtn').onclick = async () => {
+  const id = $('resumeInfoCard').dataset.id;
+  if (!id) return;
+  const info = {
+    name: $('rInfoName').value.trim(), title: $('rInfoTitle').value.trim(),
+    years: $('rInfoYears').value.trim(),
+    skills: $('rInfoSkills').value.split(/[、,，\s]+/).filter(Boolean),
+  };
+  try {
+    await api(`/api/resumes/${id}`, {
+      method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify({info})
+    });
+    toast('✓ 简历识别信息已保存');
+    await loadResumes(true);
+  } catch (e) { toast('保存失败：' + e.message, true); }
+};
+
+function renderResumeLibrary() {
+  const box = $('resumeLibrary');
+  if (!box) return;
+  if (!resumesCache.length) { box.innerHTML = '<div class="empty small">暂无已识别简历，请先在上方导入简历</div>'; return; }
+  const active = Number($('resumeInfoCard').dataset.id);
+  box.innerHTML = resumesCache.map(r => {
+    const i = r.info || {};
+    return `<div class="library-item ${active === r.id ? 'selected' : ''}" data-id="${r.id}">
+      <div class="lib-main">
+        <div class="lib-title">📝 ${esc(i.name || '未命名简历')} ${i.title ? `<span class="tag">${esc(i.title)}</span>` : ''} ${i.years ? `<span class="tag">${esc(i.years)}</span>` : ''}</div>
+        <div class="lib-sub">${esc([(i.skills || []).slice(0, 5).join('、'), (r.text || '').length + ' 字'].filter(Boolean).join(' · '))}</div>
+      </div>
+      <button class="lib-del" data-del="${r.id}" title="删除该简历">删除</button>
+    </div>`;
+  }).join('');
+  box.querySelectorAll('.library-item').forEach(el => el.onclick = (e) => {
+    if (e.target.dataset.del) return;
+    const r = resumesCache.find(x => x.id === parseInt(el.dataset.id));
+    if (r) {
+      currentResumeId = r.id;
+      $('resText').value = r.text || '';
+      syncChars('resText', 'resChars');
+      renderResumeInfo(r);
+      toast(`已载入简历 #${r.id}`);
+    }
+  });
+  box.querySelectorAll('.lib-del').forEach(btn => btn.onclick = async (e) => {
+    e.stopPropagation();
+    const id = parseInt(btn.dataset.del);
+    if (!confirm(`确定删除简历 #${id}？`)) return;
+    try {
+      await api(`/api/resumes/${id}`, {method: 'DELETE'});
+      if (Number($('resumeInfoCard').dataset.id) === id) { $('resumeInfoCard').style.display = 'none'; currentResumeId = null; }
+      await loadResumes(true);
+      toast('✓ 已删除');
+    } catch (err) { toast('删除失败：' + err.message, true); }
+  });
+}
+
+// ==================== 简历匹配（岗位 + 简历任选） ====================
+async function loadMatchPage() {
+  const [cases] = await Promise.all([loadCases(true), loadResumes(true)]);
+  const csel = $('matchCaseSelect');
+  csel.innerHTML = caseOptions(cases, '请选择一份已抽取岗位');
+  if (currentCaseId && cases.some(c => c.id === currentCaseId)) csel.value = String(currentCaseId);
+  else if (cases.length) { csel.value = String(cases[0].id); currentCaseId = cases[0].id; }
+  else currentCaseId = null;
+
+  const rsel = $('matchResumeSelect');
+  rsel.innerHTML = resumeOptions();
+  if (currentResumeId && resumesCache.some(r => r.id === currentResumeId)) rsel.value = String(currentResumeId);
+  else if (resumesCache.length) { rsel.value = String(resumesCache[0].id); currentResumeId = resumesCache[0].id; }
+  else currentResumeId = null;
+
   renderMatchCase(true);
+  renderMatchResume();
+}
+
+function resumeOptions() {
+  const opts = resumesCache.map(r => {
+    const i = r.info || {};
+    const label = [i.name, i.title, i.years].filter(Boolean).join(' · ') || '未命名简历';
+    return `<option value="${r.id}">#${r.id} ${esc(label)}（${(r.text || '').length} 字）</option>`;
+  });
+  const c = currentMatchCase();
+  if (c && c.resume_text) opts.push(`<option value="case">案卷 #${c.id} 内已有简历（历史）</option>`);
+  if (!opts.length) return '<option value="">简历库为空，请先到「简历导入」识别简历</option>';
+  return '<option value="">请选择一份已识别简历</option>' + opts.join('');
 }
 
 $('matchCaseSelect').onchange = () => {
-  currentCaseId = parseInt($('matchCaseSelect').value);
-  cancelIngest('res');
-  $('resPasteZone').innerText = '';
-  $('resFileNote').textContent = '';
-  $('resUrlNote').textContent = '';
-  $('resPasteNote').textContent = '';
+  currentCaseId = parseInt($('matchCaseSelect').value) || null;
   renderMatchCase(true);
+  renderMatchResume(true);
+};
+$('matchResumeSelect').onchange = () => {
+  currentResumeId = parseInt($('matchResumeSelect').value) || null;
+  renderMatchResume();
 };
 
 function currentMatchCase() { return casesCache.find(c => c.id === currentCaseId) || null; }
+function currentMatchResume() { return resumesCache.find(r => r.id === currentResumeId) || null; }
 
 function renderMatchCase(resetResume = false) {
   const c = currentMatchCase();
   if (!c) {
-    $('matchJdSummary').innerHTML = '<div class="empty">请先创建 JD 案卷</div>';
+    $('matchJdSummary').innerHTML = '<div class="empty">请先到「JD 导入」抽取岗位重点</div>';
     $('matchResult').style.display = 'none';
-    if (resetResume) { $('resText').value = ''; syncChars('resText', 'resChars'); }
     return;
   }
   const info = c.jd_info || {};
@@ -349,14 +533,56 @@ function renderMatchCase(resetResume = false) {
     <div class="jd-sum-title">🎯 ${esc(c.title || '未命名岗位')} ${c.salary ? `<span class="salary">${esc(c.salary)}</span>` : ''}</div>
     <div class="jd-sum-meta">${esc(c.company || '未填公司')} · ${esc(c.city || '地点未标明')} · ${(info.skills || []).slice(0, 8).map(s => `<span class="tag">${esc(s)}</span>`).join('')}</div>
     <details class="jd-sum-details"><summary>查看 JD 全文</summary><div class="jd-box">${esc(c.jd_text).replace(/\n/g, '<br>')}</div></details>`;
-  if (resetResume || !$('resText').value.trim()) $('resText').value = c.resume_text || '';
-  syncChars('resText', 'resChars');
   if (c.tailored) {
     $('matchResult').style.display = 'block';
     renderMatchScore(c);
     renderTailored(c.tailored);
   } else $('matchResult').style.display = 'none';
 }
+
+function renderMatchResume(resetOptions = false) {
+  const sel = $('matchResumeSelect');
+  if (resetOptions || !sel.options.length) sel.innerHTML = resumeOptions();
+  const r = currentMatchResume();
+  if (sel.value === 'case') {
+    const c = currentMatchCase();
+    $('matchResumeSummary').innerHTML = `<div class="jd-sum-title">📝 案卷内已有简历（历史）</div><div class="jd-sum-meta">${c ? (c.resume_text || '').length : 0} 字 · 直接用于本次匹配</div>`;
+    return;
+  }
+  if (!r) { $('matchResumeSummary').innerHTML = '<div class="empty">请选择一份已识别简历，或先到「简历导入」</div>'; return; }
+  const i = r.info || {};
+  $('matchResumeSummary').innerHTML = `
+    <div class="jd-sum-title">📝 ${esc(i.name || '未命名简历')} ${i.title ? `<span class="salary">${esc(i.title)}</span>` : ''}</div>
+    <div class="jd-sum-meta">${esc([i.years, ...(i.skills || []).slice(0, 8)].filter(Boolean).join(' · ') || '未识别到关键信息')} · ${(r.text || '').length} 字</div>
+    <details class="jd-sum-details"><summary>查看简历全文</summary><div class="jd-box">${esc(r.text || '').replace(/\n/g, '<br>')}</div></details>`;
+}
+
+$('doMatchBtn').onclick = async () => {
+  const c = currentMatchCase();
+  if (!c) return toast('请先选择已抽取的岗位', true);
+  const selVal = $('matchResumeSelect').value;
+  let body = {ai: true};
+  if (selVal === 'case') body.resume_text = c.resume_text || '';
+  else {
+    const r = currentMatchResume();
+    if (!r) return toast('请先选择已识别的简历', true);
+    body.resume_id = r.id;
+  }
+  setNote('matchResultNote', '正在匹配打分并按 JD 定向修改简历（本地模型首次可能需十几秒）...');
+  try {
+    const r = await api(`/api/case/${c.id}/match`, {
+      method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(body)
+    });
+    setNote('matchResultNote', `✓ 匹配 ${r.match.score} 分 · ${r.used_ai ? 'AI 定向修改' : '规则整理'} · 已进入「待投递」`);
+    toast(`✓ 匹配完成：${r.match.score} 分`);
+    await loadCases(true);
+    renderMatchCase(true);
+    renderMatchResume(true);
+  } catch (e) {
+    setNote('matchResultNote', '匹配失败：' + e.message, true);
+    toast('匹配失败：' + e.message, true);
+  }
+};
 
 function renderMatchScore(c) {
   const d = c.match_detail || {};
@@ -418,28 +644,6 @@ function renderTailored(t) {
     ${notes}`;
 }
 
-$('doMatchBtn').onclick = async () => {
-  if (_ingestPending.res) return toast('简历正在导入解析中，请等解析完成后再匹配', true);
-  if ($('res-paste').classList.contains('active')) $('resPasteToText').click();
-  const c = currentMatchCase();
-  if (!c) return toast('请先选择或创建 JD 案卷', true);
-  const text = $('resText').value.trim();
-  if (text.length < 20) return toast('请先导入或粘贴简历', true);
-  setNote('matchResultNote', '正在匹配打分并按 JD 定向修改简历（本地模型首次可能需十几秒）...');
-  try {
-    const r = await api(`/api/case/${c.id}/resume`, {
-      method: 'POST', headers: {'Content-Type':'application/json'},
-      body: JSON.stringify({resume_text: text, resume_source: 'manual', resume_files: [], ai: true})
-    });
-    setNote('matchResultNote', `✓ 匹配 ${r.match.score} 分 · ${r.used_ai ? 'AI 定向修改' : '规则整理'} · 已进入「待投递」`);
-    toast(`✓ 匹配完成：${r.match.score} 分`);
-    await loadCases(true);
-    renderMatchCase(true);
-  } catch (e) {
-    setNote('matchResultNote', '匹配失败：' + e.message, true);
-    toast('匹配失败：' + e.message, true);
-  }
-};
 
 $('rematchBtn').onclick = async () => {
   const c = currentMatchCase();

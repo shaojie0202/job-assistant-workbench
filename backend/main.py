@@ -60,6 +60,28 @@ class ResumeReq(BaseModel):
     ai: bool = True
 
 
+class ResumeCreateReq(BaseModel):
+    text: str
+    name: str = ""
+    source: str = ""
+    files: list | None = None
+    ai: bool = True
+
+
+class ResumeUpdateReq(BaseModel):
+    name: str | None = None
+    title: str | None = None
+    years: str | None = None
+    text: str | None = None
+    info: dict | None = None
+
+
+class MatchReq(BaseModel):
+    resume_id: int | None = None
+    resume_text: str = ""
+    ai: bool = True
+
+
 class StatusReq(BaseModel):
     status: str
 
@@ -242,20 +264,68 @@ def delete_case(case_id: int):
     return {"ok": True}
 
 
-@app.post("/api/case/{case_id}/resume")
-def apply_resume(case_id: int, req: ResumeReq):
-    """第二步：导入简历 → 匹配打分 → 针对 JD 定向修改 → 进入待投递。"""
+# ==================== 简历库（导入 → 识别 → 供匹配任选） ====================
+@app.get("/api/resumes")
+def list_resumes():
+    return {"resumes": db.list_resumes()}
+
+
+@app.post("/api/resumes")
+def create_resume(req: ResumeCreateReq):
+    text = (req.text or "").strip()
+    if len(text) < 20:
+        raise HTTPException(400, "简历内容太短，请导入或粘贴完整简历")
+    info = ingest.parse_resume(text, use_ai=req.ai)
+    if req.name.strip():
+        info["name"] = req.name.strip()
+    rid = db.create_resume(text, info, req.source, req.files)
+    return {"ok": True, "resume": db.get_resume(rid)}
+
+
+@app.get("/api/resumes/{resume_id}")
+def get_resume(resume_id: int):
+    r = db.get_resume(resume_id)
+    if not r:
+        raise HTTPException(404, "简历不存在")
+    return {"resume": r}
+
+
+@app.put("/api/resumes/{resume_id}")
+def update_resume(resume_id: int, req: ResumeUpdateReq):
+    r = db.get_resume(resume_id)
+    if not r:
+        raise HTTPException(404, "简历不存在")
+    fields = {k: v for k, v in req.model_dump().items() if v is not None}
+    if "info" in fields:
+        info = dict(r.get("info") or {})
+        info.update(fields.pop("info"))
+        fields["info"] = info
+        for k in ("name", "title", "years"):
+            if k in info:
+                fields[k] = str(info[k] or "")
+    db.update_resume(resume_id, **fields)
+    return {"ok": True, "resume": db.get_resume(resume_id)}
+
+
+@app.delete("/api/resumes/{resume_id}")
+def delete_resume(resume_id: int):
+    db.delete_resume(resume_id)
+    return {"ok": True}
+
+
+def _run_match(case_id: int, text: str, source: str = "", files: list | None = None, ai: bool = True):
+    """匹配打分 → 针对 JD 定向修改 → 落到案卷。"""
     c = db.get_case(case_id)
     if not c:
         raise HTTPException(404, "案卷不存在")
-    text = (req.resume_text or "").strip()
+    text = (text or "").strip()
     if len(text) < 20:
         raise HTTPException(400, "简历内容太短，请导入或粘贴完整简历")
     m = resume_editor.match(c["jd_text"], c.get("jd_info") or {}, text)
-    t = resume_editor.tailor(c["jd_text"], c.get("jd_info") or {}, text, m, use_ai=req.ai)
+    t = resume_editor.tailor(c["jd_text"], c.get("jd_info") or {}, text, m, use_ai=ai)
     db.update_case(
         case_id,
-        resume_text=text, resume_source=req.resume_source, resume_files=req.resume_files or [],
+        resume_text=text, resume_source=source, resume_files=files or [],
         match_score=m["score"], match_level=m["level"], match_detail=m["detail"],
         tailored=t["tailored"], tailored_markdown=t["markdown"],
     )
@@ -264,6 +334,24 @@ def apply_resume(case_id: int, req: ResumeReq):
         "tailored": t["tailored"], "markdown": t["markdown"],
         "used_ai": t["used_ai"], "ai_error": t.get("ai_error"),
     }
+
+
+@app.post("/api/case/{case_id}/resume")
+def apply_resume(case_id: int, req: ResumeReq):
+    """兼容旧流程：直接在案卷中导入简历并匹配。"""
+    return _run_match(case_id, req.resume_text, req.resume_source, req.resume_files, req.ai)
+
+
+@app.post("/api/case/{case_id}/match")
+def match_case_with_resume(case_id: int, req: MatchReq):
+    """新流程：选择「已抽取岗位（案卷）」+「已识别简历（简历库）」进行匹配。"""
+    if req.resume_id:
+        r = db.get_resume(req.resume_id)
+        if not r:
+            raise HTTPException(404, "所选简历不存在")
+        return _run_match(case_id, r["text"], "resume_library:" + str(req.resume_id),
+                          r.get("files"), req.ai)
+    return _run_match(case_id, req.resume_text, "manual", [], req.ai)
 
 
 @app.post("/api/case/{case_id}/rematch")

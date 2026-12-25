@@ -318,3 +318,66 @@ def parse_jd(text: str, use_ai: bool = True) -> dict:
         from interview import SKILL_DICT
         info["skills"] = [s for s in SKILL_DICT if s in text][:10]
     return info
+
+
+def parse_resume(text: str, use_ai: bool = True) -> dict:
+    """简历识别：从简历文本抽取结构化信息，供简历库展示与匹配时选择。"""
+    text = (text or "").strip()
+    info = {"name": "", "title": "", "years": "", "skills": [], "companies": [],
+            "education": [], "summary": "", "highlights": []}
+    if not text:
+        return info
+
+    lines = [l.strip() for l in text.splitlines() if l.strip()]
+    for line in lines[:4]:
+        m = re.match(r"^(?:姓名\s*[:：]\s*)?([\u4e00-\u9fa5]{2,4})$", line)
+        if m and not any(k in m.group(1) for k in ("简历", "个人", "求职", "应聘", "基本")):
+            info["name"] = m.group(1)
+            break
+    m = re.search(r"(\d{1,2}\s*年(?:以上)?(?:工作|相关|行业)?经验)", text)
+    if m:
+        info["years"] = m.group(1)
+    m = re.search(r"(?:求职意向|应聘岗位|目标岗位|现任职位)\s*[:：]\s*([^\n，,；;]{2,30})", text)
+    if m:
+        info["title"] = m.group(1).strip()
+    if not info["title"]:
+        m = re.search(r"((?:[\u4e00-\u9fa5]{2,10}(?:总监|经理|主管|负责人|HRD|HRBP|专员|专家|工程师|设计师|顾问))|CEO|CTO|CFO)", text)
+        if m:
+            info["title"] = m.group(1)
+    from interview import SKILL_DICT
+    info["skills"] = [s for s in SKILL_DICT if s in text][:12]
+    comps = re.findall(r"([\u4e00-\u9fa5A-Za-z0-9]{2,18}(?:有限公司|集团|股份|科技|实业|地产|建材|制造|研究院))", text)
+    seen = set()
+    info["companies"] = [c for c in comps if not (c in seen or seen.add(c))][:8]
+    edus = re.findall(r"([\u4e00-\u9fa5]{2,12}(?:大学|学院)[^\n]{0,30})", text)
+    info["education"] = [e.strip()[:60] for e in edus[:4]]
+    hl = [x.strip() for x in re.split(r"[\n。；;]", text)
+          if re.search(r"\d+(?:\.\d+)?\s*(?:%|万|亿|人|个|倍|天|小时)", x) and 10 <= len(x.strip()) <= 160]
+    info["highlights"] = hl[:5]
+    info["summary"] = re.sub(r"\s+", " ", text[:220])
+
+    if use_ai:
+        try:
+            cfg = dict(ai_client.load_config())
+            cfg["num_predict"] = 700
+            cfg["json_mode"] = False
+            prompt = (
+                "请从下面简历文本中识别并抽取结构化信息，只输出 JSON，不要任何额外文字，严禁编造未出现的内容：\n"
+                '{"name":"姓名(未提及填空字符串)","title":"岗位/职位","years":"工作年限",'
+                '"skills":["技能关键词"],"companies":["出现过的公司名称"],"education":["教育经历"],'
+                '"summary":"一句话概述","highlights":["带可量化结果的业绩短句"]}\n\n'
+                f"简历：\n{text[:4500]}"
+            )
+            data = _parse_json_reply(ai_client.chat([{"role": "user", "content": prompt}], cfg))
+            if isinstance(data, dict):
+                for k in ("name", "title", "years", "summary"):
+                    if data.get(k):
+                        info[k] = str(data[k]).strip()
+                for k in ("skills", "companies", "education", "highlights"):
+                    if isinstance(data.get(k), list):
+                        vals = [str(x).strip() for x in data[k] if str(x).strip()]
+                        if vals:
+                            info[k] = vals[:12]
+        except Exception:
+            pass
+    return info

@@ -15,6 +15,7 @@ STAGE_SKIP = "已跳过"
 ALL_STATUSES = STAGES + [STAGE_SKIP]
 
 JSON_FIELDS = {"jd_info", "jd_files", "resume_files", "match_detail", "tailored", "interview"}
+RESUME_JSON_FIELDS = {"info", "files"}
 
 
 def _now():
@@ -39,13 +40,21 @@ def init_db():
         created_at TEXT, updated_at TEXT
     )
     """)
+    c.execute("""
+    CREATE TABLE IF NOT EXISTS resumes (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT, title TEXT, years TEXT,
+        text TEXT, info TEXT, source TEXT, files TEXT,
+        created_at TEXT, updated_at TEXT
+    )
+    """)
     conn.commit()
     conn.close()
 
 
-def _decode(row):
+def _decode(row, json_fields=None):
     d = dict(row)
-    for k in JSON_FIELDS:
+    for k in (json_fields if json_fields is not None else JSON_FIELDS):
         if k in d and isinstance(d.get(k), str):
             try:
                 d[k] = json.loads(d[k])
@@ -125,6 +134,64 @@ def set_status(case_id: int, status: str):
 def delete_case(case_id: int):
     conn = sqlite3.connect(DB_PATH)
     conn.execute("DELETE FROM cases WHERE id=?", (case_id,))
+    conn.commit()
+    conn.close()
+
+
+# ==================== 简历库（识别后独立存储，供匹配时任选） ====================
+def create_resume(text: str, info: dict | None = None, source: str = "", files: list | None = None) -> int:
+    info = info or {}
+    now = _now()
+    conn = sqlite3.connect(DB_PATH)
+    c = conn.cursor()
+    c.execute("""
+    INSERT INTO resumes (name, title, years, text, info, source, files, created_at, updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?)
+    """, (
+        str(info.get("name", "") or ""), str(info.get("title", "") or ""), str(info.get("years", "") or ""),
+        text, json.dumps(info, ensure_ascii=False), source, json.dumps(files or [], ensure_ascii=False), now, now,
+    ))
+    rid = c.lastrowid
+    conn.commit()
+    conn.close()
+    return rid
+
+
+def get_resume(resume_id: int) -> dict | None:
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    row = conn.execute("SELECT * FROM resumes WHERE id=?", (resume_id,)).fetchone()
+    conn.close()
+    return _decode(row, RESUME_JSON_FIELDS) if row else None
+
+
+def list_resumes(limit: int = 200) -> list:
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    rows = conn.execute("SELECT * FROM resumes ORDER BY created_at DESC, id DESC LIMIT ?", (limit,)).fetchall()
+    conn.close()
+    return [_decode(r, RESUME_JSON_FIELDS) for r in rows]
+
+
+def update_resume(resume_id: int, **fields):
+    if not fields:
+        return
+    fields = dict(fields)
+    fields["updated_at"] = _now()
+    sets, args = [], []
+    for k, v in fields.items():
+        sets.append(f"{k}=?")
+        args.append(json.dumps(v, ensure_ascii=False) if k in RESUME_JSON_FIELDS and v is not None else v)
+    args.append(resume_id)
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute(f"UPDATE resumes SET {', '.join(sets)} WHERE id=?", args)
+    conn.commit()
+    conn.close()
+
+
+def delete_resume(resume_id: int):
+    conn = sqlite3.connect(DB_PATH)
+    conn.execute("DELETE FROM resumes WHERE id=?", (resume_id,))
     conn.commit()
     conn.close()
 
