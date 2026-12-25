@@ -737,6 +737,22 @@ async function loadStorage() {
   }
 }
 
+$('storageBrowseBtn').onclick = async () => {
+  const nativeApi = window.pywebview && window.pywebview.api;
+  if (!nativeApi || typeof nativeApi.pick_folder !== 'function') {
+    toast('请直接输入完整目录路径（原生窗口下可点「浏览…」选择）', true);
+    $('storagePath').focus();
+    return;
+  }
+  try {
+    const dir = await nativeApi.pick_folder();
+    if (dir) {
+      $('storagePath').value = dir;
+      $('storageResult').textContent = '';
+    }
+  } catch (e) { toast('选择目录失败：' + e.message, true); }
+};
+
 $('storageSaveBtn').onclick = async () => {
   const path = $('storagePath').value.trim();
   if (!path) return toast('请输入新的存储目录，或点「恢复默认位置」', true);

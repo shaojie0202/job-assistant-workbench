@@ -25,7 +25,8 @@ python -m uvicorn backend.main:app --host 127.0.0.1 --port 8899
 | `frontend/` | 单页前端（原生 HTML/CSS/JS） |
 | `client_launcher.py` | Windows 客户端启动器（内嵌服务 + pywebview 原生窗口） |
 | `build_client.py` | PyInstaller 打包脚本，产物 `客户端/JobAssistant/` |
-| `installer/JobAssistant.iss` | Inno Setup 安装包脚本，产物 `发布/智能求职工作台-Setup-*.exe` |
+| `installer/JobAssistant.iss` | Inno Setup 安装包脚本 |
+| `installer/build_installer.py` | 一键生成安装包（自动准备干净暂存目录），产物 `发布/智能求职工作台-Setup-1.0.0.exe` |
 | `方案设计.md` / `启动说明.md` | 设计说明与安装使用说明 |
 
 ## 数据与隐私

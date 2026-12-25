@@ -20,7 +20,7 @@
       <button class="nav-item" data-page="match" onclick="switchPage('match')"><span class="ni">📄</span>简历匹配</button>
       <button class="nav-item" data-page="interview" onclick="switchPage('interview')"><span class="ni">🎤</span>模拟面试</button>
       <button class="nav-item" data-page="feedback" onclick="switchPage('feedback')"><span class="ni">📮</span>投递反馈</button>
-      <button class="nav-item" data-page="settings" onclick="switchPage('settings')"><span class="ni">⚙️</span>模型设置</button>
+      <button class="nav-item" data-page="settings" onclick="switchPage('settings')"><span class="ni">⚙️</span>设置</button>
     </nav>
     <div class="sidebar-foot">
       <div class="foot-stat">📥 案卷 <b id="footTotal">0</b></div>
@@ -211,8 +211,26 @@
       <div id="feedbackBoard" class="feedback-board"></div>
     </section>
 
-    <!-- 页面6：模型设置 -->
+    <!-- 页面6：设置（文件存储位置 + 模型配置） -->
     <section id="page-settings" class="page">
+      <div class="card">
+        <div class="card-head"><h3>📁 文件存储位置</h3><span class="sub">自定义案卷、简历、导出 PDF、缓存与模型配置的保存目录；修改后重启应用生效</span></div>
+        <div id="storageInfo" class="storage-info"></div>
+        <div class="field" style="max-width:680px;margin-top:12px">
+          <label>自定义存储目录（可点「浏览…」选择，或直接输入绝对路径）</label>
+          <div style="display:flex;gap:8px;align-items:center">
+            <input id="storagePath" style="flex:1" placeholder="例如 D:\JobAssistantData 或 E:\求职数据">
+            <button id="storageBrowseBtn" class="btn ghost" type="button">📂 浏览…</button>
+          </div>
+        </div>
+        <label class="storage-chk"><input type="checkbox" id="storageMigrate" checked> 同时把现有数据（案卷库、导出文件、配置）复制到新目录</label>
+        <div class="row-end" style="margin-top:12px">
+          <button id="storageSaveBtn" class="btn primary">保存位置</button>
+          <button id="storageResetBtn" class="btn ghost">恢复默认位置</button>
+          <button id="storageOpenBtn" class="btn ghost">打开当前目录</button>
+          <span id="storageResult" class="note"></span>
+        </div>
+      </div>
       <div class="card">
         <div class="card-head"><h3>🤖 模型平台</h3><span class="sub">默认本地模型，兼容千问 / DeepSeek / 豆包 / Kimi 等主流 API</span></div>
         <div id="providerGrid" class="provider-grid"></div>
@@ -227,26 +245,11 @@
           <span id="aiTestResult" class="note"></span>
         </div>
       </div>
-      <div class="card">
-        <div class="card-head"><h3>📁 文件存储位置</h3><span class="sub">案卷、简历、导出 PDF、缓存与模型配置的保存目录；修改后重启应用生效</span></div>
-        <div id="storageInfo" class="storage-info"></div>
-        <div class="field" style="max-width:620px;margin-top:12px">
-          <label>新的存储目录（绝对路径；留空表示恢复默认）</label>
-          <input id="storagePath" placeholder="例如 D:\JobAssistantData 或 E:\求职数据">
-        </div>
-        <label class="storage-chk"><input type="checkbox" id="storageMigrate" checked> 同时把现有数据（案卷库、导出文件、配置）复制到新目录</label>
-        <div class="row-end" style="margin-top:12px">
-          <button id="storageSaveBtn" class="btn primary">保存位置</button>
-          <button id="storageResetBtn" class="btn ghost">恢复默认位置</button>
-          <button id="storageOpenBtn" class="btn ghost">打开当前目录</button>
-          <span id="storageResult" class="note"></span>
-        </div>
-      </div>
     </section>
   </main>
 </div>
 <div id="overlay" class="overlay" style="display:none"></div>
 <div id="toast" class="toast"></div>
-<script src="/static/app.js?v=20261224h"></script>
+<script src="/static/app.js?v=20261225a"></script>
 </body>
 </html>

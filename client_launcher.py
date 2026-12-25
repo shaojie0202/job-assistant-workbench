@@ -169,6 +169,27 @@ def wait_window_closed(marker: str):
         time.sleep(1.5)
 
 
+class ClientApi:
+    """供前端调用的原生客户端能力（原生文件夹选择对话框等）。"""
+
+    def pick_folder(self) -> str:
+        """打开系统文件夹选择对话框；返回选中目录，取消返回空字符串。"""
+        try:
+            import webview
+            wins = getattr(webview, "windows", [])
+            if not wins:
+                return ""
+            result = wins[0].create_file_dialog(
+                webview.FOLDER_DIALOG,
+                allow_multiple=False,
+            )
+            if isinstance(result, (list, tuple)):
+                return str(result[0]) if result else ""
+            return str(result or "")
+        except Exception:
+            return ""
+
+
 def native_window(url: str, title: str = "智能求职工作台") -> bool:
     """用 pywebview 打开原生窗口（内嵌 WebView2，不启动浏览器）。正常关闭返回 True；
     pywebview 不可用或初始化失败返回 False，由调用方走备用方案。"""
@@ -176,14 +197,15 @@ def native_window(url: str, title: str = "智能求职工作台") -> bool:
         import webview
     except Exception:
         return False
+    api = ClientApi()
     try:
-        webview.create_window(title, url, width=1360, height=900,
+        webview.create_window(title, url, js_api=api, width=1360, height=900,
                               min_size=(980, 640), background_color="#ffffff")
         webview.start(gui="edgechromium", private_mode=True)
         return True
     except Exception:
         try:
-            webview.create_window(title, url, width=1360, height=900)
+            webview.create_window(title, url, js_api=api, width=1360, height=900)
             webview.start(private_mode=True)
             return True
         except Exception:
