@@ -290,3 +290,69 @@ def generate(jd_text, jd_info, tailored, case_id=None, use_ai=True, refresh=Fals
     }
     _CACHE[key] = result
     return result
+
+
+def answer_custom_question(question, history=None, jd_text="", jd_info=None,
+                           tailored=None, research=None, use_context=True):
+    """模拟面试自定义问答：直接用当前配置的本地模型或 API 回答用户个性化问题。
+
+    返回 {"ok": True, "answer": ..., "provider": ..., "model": ..., "used_context": ...}。
+    """
+    q = (question or "").strip()
+    if not q:
+        raise ValueError("请输入问题")
+
+    cfg = dict(ai_client.load_config())
+    cfg["json_mode"] = False
+    cfg["num_predict"] = 1200
+    provider = cfg.get("provider", "local")
+    model = ((cfg.get("local") or {}).get("model", "") if provider == "local"
+             else (cfg.get("api") or {}).get("model", ""))
+
+    system = (
+        "你是资深面试官兼求职教练，正在陪用户做一对一模拟面试准备。\n"
+        "请直接、清楚地回答用户的个性化问题；不要复述问题，不要输出 JSON，不要加无意义的开场白。\n"
+        "要求：\n"
+        "1. 若用户要求「帮我回答 / 怎么写 / 怎么答 / 模拟回答」，用候选人第一人称给出可直接照读的话术"
+        "（150-250 字），结合已提供的真实简历素材，但严禁虚构经历、数字、公司或技能；\n"
+        "2. 若用户询问岗位、公司或面试策略，基于提供的 JD 与公司调研作答；没有依据的信息要明确说明"
+        "「资料中未见」，不得编造公司事实；\n"
+        "3. 回答条理清晰，必要时用短标题或分点；语气专业、务实，避免空泛鸡汤；\n"
+        "4. 若上下文与问题无关，就按通用求职与面试常识回答，不要强行套用案卷信息。\n"
+    )
+
+    has_context = bool(use_context and (jd_text or tailored or research))
+    if has_context:
+        k = _extract(jd_text, jd_info, tailored)
+        ctx = [
+            "\n【当前案卷上下文（仅作参考，回答须忠于事实）】",
+            f"岗位：{k['title']}｜公司：{k['company']}｜城市：{k['city']}",
+        ]
+        if (jd_text or "").strip():
+            ctx.append("【JD】\n" + resume_layout.reflow_jd(jd_text)[:2200])
+        if tailored:
+            ctx.append("【候选人修改后简历（真实素材）】\n" + json.dumps(tailored, ensure_ascii=False)[:2600])
+        if research:
+            ctx.append("【公司背景调研】\n" + _research_brief(research)[:1400])
+        system += "\n".join(ctx)
+
+    messages = [{"role": "system", "content": system}]
+    for item in (history or [])[-10:]:
+        if not isinstance(item, dict):
+            continue
+        role = item.get("role")
+        content = str(item.get("content") or "").strip()
+        if role in ("user", "assistant") and content:
+            messages.append({"role": role, "content": content[:2500]})
+    messages.append({"role": "user", "content": q[:2000]})
+
+    answer = ai_client.chat(messages, cfg).strip()
+    if not answer:
+        raise RuntimeError("模型返回为空，请重试或检查模型配置")
+    return {
+        "ok": True,
+        "answer": answer,
+        "provider": provider,
+        "model": model,
+        "used_context": has_context,
+    }

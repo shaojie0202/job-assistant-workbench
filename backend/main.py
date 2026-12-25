@@ -317,6 +317,37 @@ def get_interview(case_id: int, ai: bool = True, refresh: bool = False, company:
     return result
 
 
+class AskReq(BaseModel):
+    question: str
+    case_id: int | None = None
+    history: list[dict] = []
+    use_context: bool = True
+
+
+@app.post("/api/interview/ask")
+def custom_interview_ask(req: AskReq):
+    """模拟面试自定义问答：用当前配置的本地模型或 API 直接回答个性化问题。"""
+    q = (req.question or "").strip()
+    if not q:
+        raise HTTPException(400, "请输入问题")
+    c = db.get_case(req.case_id) if req.case_id else None
+    if req.case_id and not c:
+        raise HTTPException(404, "案卷不存在")
+    try:
+        if c:
+            info = dict(c.get("jd_info") or {})
+            tailored = c.get("tailored") or {
+                "target_title": c.get("title", ""), "summary": "", "advantages": [], "experiences": [],
+            }
+            research = (c.get("interview") or {}).get("company_research")
+            return interview.answer_custom_question(
+                q, req.history, c.get("jd_text", ""), info, tailored, research, req.use_context,
+            )
+        return interview.answer_custom_question(q, req.history, use_context=False)
+    except Exception as e:
+        raise HTTPException(400, str(e))
+
+
 @app.post("/api/case/{case_id}/status")
 def update_status(case_id: int, req: StatusReq):
     """人工判定是否进入下一阶段。"""

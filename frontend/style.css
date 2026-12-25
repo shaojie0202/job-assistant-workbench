@@ -447,3 +447,24 @@ hr { border: none; border-top: 1px solid var(--border); margin: 18px 0; }
 .storage-info .kv > span { color: var(--muted); min-width: 68px; }
 .storage-info .kv > b { font-family: Consolas, Menlo, monospace; font-size: 12.5px; background: #f3f4f6; padding: 4px 8px; border-radius: 6px; font-weight: 600; word-break: break-all; }
 .storage-chk { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--text, #374151); margin-top: 6px; cursor: pointer; }
+
+/* ============ 模拟面试：自定义问答 ============ */
+.qa-card { margin-bottom: 18px; }
+.qa-status { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--muted); margin: -6px 0 10px; }
+.qa-chips { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+.qa-chip { border: 1px solid var(--border); background: #f8fafc; color: var(--text); border-radius: 16px; padding: 5px 12px; font-size: 12px; cursor: pointer; transition: all .15s; }
+.qa-chip:hover { border-color: var(--primary); color: var(--primary); background: #eff6ff; }
+.qa-messages { max-height: 380px; overflow-y: auto; border: 1px solid var(--border); border-radius: 10px; padding: 12px; background: #fafbfc; display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; }
+.qa-empty { color: var(--muted); font-size: 12.5px; text-align: center; padding: 22px 8px; }
+.qa-msg { max-width: 88%; padding: 10px 13px; border-radius: 10px; font-size: 13px; line-height: 1.65; white-space: pre-wrap; word-break: break-word; }
+.qa-msg.user { align-self: flex-end; background: var(--primary); color: #fff; border-bottom-right-radius: 3px; }
+.qa-msg.assistant { align-self: flex-start; background: #fff; border: 1px solid var(--border); color: var(--text); border-bottom-left-radius: 3px; }
+.qa-msg.err { align-self: flex-start; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; }
+.qa-msg-meta { font-size: 11px; color: var(--muted); margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--border); display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.qa-copy { border: none; background: transparent; color: var(--primary); font-size: 11px; cursor: pointer; padding: 0; }
+.qa-copy:hover { text-decoration: underline; }
+.qa-input-row textarea { min-height: 62px; }
+.qa-foot { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-top: 8px; flex-wrap: wrap; }
+.qa-foot .row-end { margin: 0; }
+.qa-foot .storage-chk { margin: 0; }
+.qa-loading { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }

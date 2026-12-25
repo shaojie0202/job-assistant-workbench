@@ -200,6 +200,30 @@
           <button id="sheetPrintBtn" class="btn primary">🖨️ 打印 / 存为PDF</button>
         </div>
       </div>
+      <div class="card qa-card no-print" id="customQaCard">
+        <div class="card-head"><h3>💬 自定义问答</h3><span class="sub">向当前配置的本地模型 / API 直接提问，可结合本岗位 JD、公司调研与简历作答</span></div>
+        <div id="qaStatus" class="qa-status"></div>
+        <div id="qaChips" class="qa-chips">
+          <button type="button" class="qa-chip" data-q="结合这个岗位，帮我写一段 1 分钟自我介绍，要能直接照读">1 分钟自我介绍</button>
+          <button type="button" class="qa-chip" data-q="这个岗位最看重哪几项能力？我该怎么在回答中体现？">岗位核心能力</button>
+          <button type="button" class="qa-chip" data-q="面试时被问到期望薪资，应该怎么回答比较稳妥？">期望薪资怎么答</button>
+          <button type="button" class="qa-chip" data-q="帮我准备 3 个反问面试官的问题，要体现对岗位和公司的思考">反问面试官</button>
+          <button type="button" class="qa-chip" data-q="如果面试官追问我最大的短板，我该怎么回答？">短板追问</button>
+        </div>
+        <div id="qaMessages" class="qa-messages">
+          <div class="qa-empty">还没有提问。输入你的个性化问题，或点上方快捷问题开始。</div>
+        </div>
+        <div class="qa-input-row">
+          <textarea id="qaInput" rows="2" placeholder="输入个性化问题，例如：帮我针对这家公司的业务现状，准备一段入职 90 天规划的回答…（Ctrl+Enter 发送）"></textarea>
+        </div>
+        <div class="qa-foot">
+          <label class="storage-chk"><input type="checkbox" id="qaUseContext" checked> 结合当前案卷（JD / 公司调研 / 修改后简历）</label>
+          <div class="row-end">
+            <button id="qaClearBtn" class="btn ghost small" type="button">清空对话</button>
+            <button id="qaSendBtn" class="btn primary small" type="button">发送消息</button>
+          </div>
+        </div>
+      </div>
       <div id="sheetBody" class="sheet-body">
         <div class="ai-loading"><div class="spinner"></div>正在准备一对一模拟面试速查...</div>
       </div>
@@ -250,6 +274,6 @@
 </div>
 <div id="overlay" class="overlay" style="display:none"></div>
 <div id="toast" class="toast"></div>
-<script src="/static/app.js?v=20261225a"></script>
+<script src="/static/app.js?v=20261225c"></script>
 </body>
 </html>

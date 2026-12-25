@@ -513,9 +513,14 @@ async function loadInterviewSheet(refresh = false, company = '') {
   if (interviewCaseId && matched.some(c => c.id === interviewCaseId)) sel.value = String(interviewCaseId);
   else if (matched.length) { sel.value = String(matched[0].id); interviewCaseId = matched[0].id; }
   else {
+    interviewCaseId = null;
+    renderQaStatus();
+    renderQaMessages();
     $('sheetBody').innerHTML = `<div class="empty">暂无已匹配简历的案卷，请先到「简历匹配」导入简历${GENERAL_SHEET}</div>`;
     return;
   }
+  renderQaStatus();
+  renderQaMessages();
   $('sheetBody').innerHTML = '<div class="ai-loading"><div class="spinner"></div>正在联网调研公司背景，并依据 JD 生成一对一模拟面试...</div>';
   try {
     const qs = new URLSearchParams({ai: 'true'});
@@ -590,9 +595,105 @@ function renderInterviewSheet(data) {
   };
 }
 
-$('interviewCaseSelect').onchange = (e) => { interviewCaseId = parseInt(e.target.value); loadInterviewSheet(); };
+$('interviewCaseSelect').onchange = (e) => { interviewCaseId = parseInt(e.target.value); renderQaStatus(); renderQaMessages(); loadInterviewSheet(); };
 $('interviewRegenBtn').onclick = () => loadInterviewSheet(true);
 $('sheetPrintBtn').onclick = () => window.print();
+
+// ==================== 自定义问答（本地模型 / API 直接回答） ====================
+const qaThreads = {};
+let qaBusy = false;
+
+function qaKey() { return interviewCaseId || 0; }
+function qaThread() { const k = qaKey(); if (!qaThreads[k]) qaThreads[k] = []; return qaThreads[k]; }
+
+function renderQaStatus() {
+  const cfg = aiConfig || {};
+  const p = providersMeta.find(x => x.key === cfg.provider) || {name: '本地模型'};
+  const model = (cfg.provider === 'local' || !cfg.provider)
+    ? ((cfg.local || {}).model || 'qwen2.5:7b')
+    : ((cfg.api || {}).model || p.model || '');
+  const c = casesCache.find(x => x.id === interviewCaseId);
+  $('qaStatus').innerHTML = `<span class="tag hit">🤖 ${esc(p.name)}${model ? ' · ' + esc(model) : ''}</span>`
+    + `<span>当前对话：${c ? esc((c.title || '案卷 #' + c.id) + (c.company ? ' · ' + c.company : '')) : '通用（未选择案卷）'}</span>`
+    + `<span class="muted">可在「设置」切换本地模型或 API</span>`;
+  $('qaUseContext').disabled = !c;
+  if (!c) $('qaUseContext').checked = false;
+}
+
+function renderQaMessages() {
+  const box = $('qaMessages');
+  const list = qaThread();
+  if (!list.length) {
+    box.innerHTML = '<div class="qa-empty">还没有提问。输入你的个性化问题，或点上方快捷问题开始。</div>';
+    return;
+  }
+  box.innerHTML = list.map((m, i) => {
+    if (m.role === 'user') return `<div class="qa-msg user">${esc(m.content)}</div>`;
+    if (m.role === 'error') return `<div class="qa-msg err">${esc(m.content)}</div>`;
+    if (m.role === 'loading') return `<div class="qa-msg assistant"><span class="qa-loading"><span class="spinner"></span>正在思考并生成回答…</span></div>`;
+    return `<div class="qa-msg assistant">${esc(m.content)}<div class="qa-msg-meta"><span>${esc(m.meta || '')}</span><button class="qa-copy" data-idx="${i}">复制回答</button></div></div>`;
+  }).join('');
+  box.scrollTop = box.scrollHeight;
+  box.querySelectorAll('.qa-copy').forEach(btn => btn.onclick = () => {
+    const item = list[parseInt(btn.dataset.idx)];
+    if (item && item.content) copyQaText(item.content);
+  });
+}
+
+function copyQaText(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => toast('✓ 已复制回答')).catch(() => fallbackCopy(text));
+  } else fallbackCopy(text);
+}
+function fallbackCopy(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text; document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); toast('✓ 已复制回答'); }
+  catch (e) { toast('复制失败，请手动选中文本', true); }
+  document.body.removeChild(ta);
+}
+
+async function sendQa(question) {
+  const q = (question || '').trim();
+  if (!q) return toast('请输入问题', true);
+  if (qaBusy) return toast('正在回答上一个问题，请稍候', true);
+  const key = qaKey();
+  if (!qaThreads[key]) qaThreads[key] = [];
+  const thread = qaThreads[key];
+  const history = thread.filter(m => m.role === 'user' || m.role === 'assistant')
+    .map(m => ({role: m.role, content: m.content})).slice(-10);
+  thread.push({role: 'user', content: q});
+  thread.push({role: 'loading', content: ''});
+  $('qaInput').value = '';
+  qaBusy = true;
+  $('qaSendBtn').disabled = true;
+  renderQaMessages();
+  try {
+    const r = await api('/api/interview/ask', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        question: q, case_id: key || null, history,
+        use_context: !!($('qaUseContext').checked && key),
+      }),
+    });
+    thread.pop();
+    thread.push({role: 'assistant', content: r.answer || '（模型未返回内容）',
+      meta: `${r.used_context ? '结合案卷' : '通用回答'} · ${r.provider || ''}${r.model ? ' / ' + r.model : ''}`});
+  } catch (e) {
+    thread.pop();
+    thread.push({role: 'error', content: '回答失败：' + e.message + '（可在「设置」检查模型配置或测试连接）'});
+    toast('回答失败：' + e.message, true);
+  } finally {
+    qaBusy = false;
+    $('qaSendBtn').disabled = false;
+    renderQaMessages();
+  }
+}
+
+$('qaSendBtn').onclick = () => sendQa($('qaInput').value);
+$('qaInput').onkeydown = (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); sendQa($('qaInput').value); } };
+$('qaClearBtn').onclick = () => { qaThreads[qaKey()] = []; renderQaMessages(); };
+document.querySelectorAll('#qaChips .qa-chip').forEach(btn => btn.onclick = () => sendQa(btn.dataset.q));
 
 // ==================== 投递反馈（人工判定） ====================
 async function loadFeedback() {
@@ -660,6 +761,7 @@ async function loadProviders() {
       </div>`).join('');
     $('visionStatus').textContent = hasVision ? '🖼️ 视觉模型可用（另有本地离线 OCR 兜底）' : '🖼️ 本地离线 OCR 可用；切换视觉模型可进一步提升精度';
     renderProviderConfig();
+    renderQaStatus();
   } catch (e) { toast('加载模型设置失败：' + e.message, true); }
 }
 
