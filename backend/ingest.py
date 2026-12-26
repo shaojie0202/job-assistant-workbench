@@ -9,6 +9,7 @@ import os
 import io
 import re
 import json
+import time
 import base64
 from urllib.parse import urlparse
 
@@ -42,6 +43,24 @@ def _save_upload(content: bytes, filename: str) -> str:
 
 
 OCR_MAX_SIDE = 2400  # 长边上限：超大拍照/长截图等比缩小，显著降低 OCR 耗时与上传体积
+
+# 内存缓存最近一次文件解析结果（不落盘）：前端页面异常时重开可自动恢复
+_LAST_INGEST = {}
+
+
+def last_ingest() -> dict:
+    return dict(_LAST_INGEST)
+
+
+def _record_last_ingest(result: dict):
+    if result.get("text"):
+        _LAST_INGEST.clear()
+        _LAST_INGEST.update({
+            "filename": result.get("filename", ""),
+            "text": result.get("text", ""),
+            "note": result.get("note", ""),
+            "time": time.time(),
+        })
 
 
 def _fit_ocr_size(im):
@@ -219,7 +238,7 @@ def extract_from_file(filename: str, content: bytes) -> dict:
         if ocr_note:
             note = (note + " " + ocr_note).strip()
 
-    return {
+    result = {
         "text": text.strip(),
         "note": note,
         "filename": filename or "",
@@ -227,6 +246,8 @@ def extract_from_file(filename: str, content: bytes) -> dict:
         "saved_path": saved,
         "image_count": len(images),
     }
+    _record_last_ingest(result)
+    return result
 
 
 def extract_from_images(images: list) -> dict:

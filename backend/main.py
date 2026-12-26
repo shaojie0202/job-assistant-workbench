@@ -207,6 +207,12 @@ def ingest_file(file: UploadFile = File(...)):
     return ingest.extract_from_file(file.filename or "", content)
 
 
+@app.get("/api/ingest/last")
+def ingest_last():
+    """返回服务端最近一次文件解析结果，用于前端页面异常后自动恢复。"""
+    return ingest.last_ingest()
+
+
 @app.post("/api/ingest/image")
 def ingest_image(req: ImagesReq):
     return ingest.extract_from_images(req.images[:8])

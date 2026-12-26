@@ -41,6 +41,46 @@ async function api(path, opts = {}, timeoutMs = 120000) {
   }
 }
 
+// 文件上传专用：XMLHttpRequest 带上传进度与强制超时，避免 WebView2 下 fetch 长时间无反馈
+function apiUpload(path, file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const x = new XMLHttpRequest();
+    x.open('POST', path);
+    x.timeout = 90000;
+    x.upload.onprogress = (e) => {
+      if (onProgress && e.lengthComputable) onProgress(Math.round(e.loaded * 100 / e.total));
+    };
+    x.onload = () => {
+      let d;
+      try { d = JSON.parse(x.responseText); } catch (e) { return reject(new Error('服务端返回格式异常')); }
+      if (x.status >= 200 && x.status < 300) resolve(d);
+      else reject(new Error(d.detail || `HTTP ${x.status}`));
+    };
+    x.onerror = () => reject(new Error('网络中断，请重试'));
+    x.ontimeout = () => reject(new Error('解析超时（90 秒），请重试或改用粘贴文字/图片'));
+    const fd = new FormData();
+    fd.append('file', file);
+    x.send(fd);
+  });
+}
+
+// 页面异常/重开后，自动恢复服务端最近一次已完成的解析结果
+async function restoreLastIngest() {
+  let pending = '';
+  try { pending = sessionStorage.getItem('ja_pending_ingest') || ''; } catch (e) {}
+  try {
+    const last = await api('/api/ingest/last', {}, 5000);
+    if (!last || !last.text || !last.time) return;
+    if (Date.now() - last.time * 1000 > 30 * 60 * 1000) return;
+    if (!pending && $('jdText').value && $('resText').value) return;
+    if (last.filename && pending && !last.filename.includes(pending)) return;
+    $('jdText').value = last.text;
+    syncChars('jdText', 'jdChars');
+    setNote('jdFileNote', `✓ 已自动恢复上次解析结果：${last.filename || '文件'}（${last.text.length} 字）`);
+    try { sessionStorage.removeItem('ja_pending_ingest'); } catch (e) {}
+  } catch (e) {}
+}
+
 let toastTimer = null;
 function toast(msg, err = false) {
   const t = $('toast');
@@ -114,14 +154,18 @@ function bindIngest(prefix) {
     if (!f) return;
     const my = ++_ingestSeq[prefix];
     _ingestPending[prefix] = true;
-    setNote(prefix + 'FileNote', `正在解析 ${f.name} ...`);
+    try { sessionStorage.setItem('ja_pending_ingest', f.name); } catch (e) {}
+    setNote(prefix + 'FileNote', `正在上传 ${f.name} ...`);
     const slowTimer = setTimeout(() => {
       if (my === _ingestSeq[prefix]) setNote(prefix + 'FileNote', '图片较大或首次加载本地识别引擎，仍在识别中，请稍候…');
-    }, 12000);
-    const fd = new FormData();
-    fd.append('file', f);
+    }, 8000);
     try {
-      const r = await api('/api/ingest/file', { method: 'POST', body: fd });
+      const r = await apiUpload('/api/ingest/file', f, (pct) => {
+        if (my === _ingestSeq[prefix]) {
+          setNote(prefix + 'FileNote', pct < 100 ? `正在上传 ${f.name} （${pct}%）...` : `正在识别 ${f.name} ...`);
+        }
+      });
+      try { sessionStorage.removeItem('ja_pending_ingest'); } catch (e) {}
       if (my !== _ingestSeq[prefix]) return;
       if (r.text) {
         $(textId).value = r.text;
@@ -134,8 +178,8 @@ function bindIngest(prefix) {
     } finally {
       clearTimeout(slowTimer);
       if (my === _ingestSeq[prefix]) _ingestPending[prefix] = false;
+      fileInput.value = '';
     }
-    fileInput.value = '';
   };
 
   $(prefix + 'UrlBtn').onclick = async () => {
@@ -1115,3 +1159,4 @@ loadCases(true);
 loadProviders();
 loadStorage();
 loadDashboard();
+restoreLastIngest();

@@ -201,12 +201,12 @@ def native_window(url: str, title: str = "智能求职工作台") -> bool:
     try:
         webview.create_window(title, url, js_api=api, width=1360, height=900,
                               min_size=(980, 640), background_color="#ffffff")
-        webview.start(gui="edgechromium", private_mode=True)
+        webview.start(gui="edgechromium")
         return True
     except Exception:
         try:
             webview.create_window(title, url, js_api=api, width=1360, height=900)
-            webview.start(private_mode=True)
+            webview.start()
             return True
         except Exception:
             return False
