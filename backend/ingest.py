@@ -11,6 +11,8 @@ import re
 import json
 import time
 import base64
+import threading
+import uuid
 from urllib.parse import urlparse
 
 import requests
@@ -61,6 +63,100 @@ def _record_last_ingest(result: dict):
             "note": result.get("note", ""),
             "time": time.time(),
         })
+
+
+# ==================== 分块上传 + 后台识别任务 ====================
+# WebView2 对大 POST 请求存在响应回调不触发的问题：拆成每次 <=256KB 小块，
+# 服务端后台线程做 OCR，前端用短 GET 轮询结果。任务仅存内存，不落盘私人数据。
+_UPLOAD_TASKS = {}
+_TASK_LOCK = threading.Lock()
+
+
+def _purge_old_tasks():
+    now = time.time()
+    for tid, t in list(_UPLOAD_TASKS.items()):
+        if now - t["started"] > 3600:
+            try:
+                os.remove(t["path"])
+            except Exception:
+                pass
+            _UPLOAD_TASKS.pop(tid, None)
+
+
+def begin_task(filename: str, size: int = 0) -> str:
+    """开始一次分块上传，返回 task_id。"""
+    _purge_old_tasks()
+    tid = uuid.uuid4().hex
+    os.makedirs(UPLOAD_DIR, exist_ok=True)
+    path = os.path.join(UPLOAD_DIR, f"task_{tid}.bin")
+    with _TASK_LOCK:
+        _UPLOAD_TASKS[tid] = {
+            "id": tid, "filename": filename or "", "size": int(size or 0),
+            "path": path, "received": 0, "status": "uploading",
+            "text": "", "note": "", "image_count": 0, "time": 0, "error": "",
+            "started": time.time(),
+        }
+    return tid
+
+
+def append_chunk(task_id: str, offset: int, data: bytes) -> int:
+    """按 offset 顺序追加分片，返回累计已接收字节数。"""
+    with _TASK_LOCK:
+        t = _UPLOAD_TASKS.get(task_id)
+        if not t:
+            raise KeyError("上传任务不存在或已过期")
+        if offset != t["received"]:
+            raise ValueError("分片顺序不正确，请重新选择文件")
+        if len(data) > 1024 * 1024:
+            raise ValueError("分片过大")
+        with open(t["path"], "ab") as f:
+            f.write(data)
+        t["received"] += len(data)
+        return t["received"]
+
+
+def task_state(task_id: str) -> dict:
+    with _TASK_LOCK:
+        t = _UPLOAD_TASKS.get(task_id)
+    if not t:
+        return {"status": "expired"}
+    return {k: t[k] for k in ("id", "filename", "size", "received", "status",
+                              "text", "note", "image_count", "time", "error")}
+
+
+def _process_task(t: dict):
+    try:
+        with open(t["path"], "rb") as f:
+            content = f.read()
+        res = extract_from_file(t["filename"], content)
+        with _TASK_LOCK:
+            t.update({
+                "status": "done", "text": res.get("text", ""),
+                "note": res.get("note", ""), "image_count": res.get("image_count", 0),
+                "time": time.time(),
+            })
+    except Exception as e:
+        with _TASK_LOCK:
+            t.update({"status": "error", "error": str(e)[:200]})
+    finally:
+        try:
+            os.remove(t["path"])
+        except Exception:
+            pass
+
+
+def finish_task(task_id: str) -> dict:
+    """文件接收完毕，后台线程开始识别，立即返回当前状态。"""
+    with _TASK_LOCK:
+        t = _UPLOAD_TASKS.get(task_id)
+        if not t:
+            raise KeyError("上传任务不存在或已过期")
+        if t["status"] == "uploading":
+            t["status"] = "processing"
+        else:
+            return task_state(task_id)
+    threading.Thread(target=_process_task, args=(t,), daemon=True).start()
+    return task_state(task_id)
 
 
 def _fit_ocr_size(im):

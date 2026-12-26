@@ -52,6 +52,21 @@ class FileB64Req(BaseModel):
     content: str
 
 
+class IngestBeginReq(BaseModel):
+    filename: str
+    size: int = 0
+
+
+class IngestChunkReq(BaseModel):
+    task_id: str
+    offset: int
+    data: str
+
+
+class IngestTaskReq(BaseModel):
+    task_id: str
+
+
 class CaseReq(BaseModel):
     jd_text: str
     jd_info: dict | None = None
@@ -223,6 +238,42 @@ def ingest_file_b64(req: FileB64Req):
     if len(content) > 20 * 1024 * 1024:
         raise HTTPException(400, "文件超过 20MB")
     return ingest.extract_from_file(req.filename or "", content)
+
+
+@app.post("/api/ingest/begin")
+def ingest_begin(req: IngestBeginReq):
+    """分块上传：第 1 步，创建任务并立即返回 task_id。"""
+    if req.size > 20 * 1024 * 1024:
+        raise HTTPException(400, "文件超过 20MB")
+    return {"task_id": ingest.begin_task(req.filename, req.size)}
+
+
+@app.post("/api/ingest/chunk")
+def ingest_chunk(req: IngestChunkReq):
+    """分块上传：第 2 步，追加一个小分片，立即返回累计字节数。"""
+    try:
+        data = base64.b64decode(req.data.split(",", 1)[-1] if "," in req.data else req.data)
+        received = ingest.append_chunk(req.task_id, int(req.offset), data)
+    except (KeyError, ValueError) as e:
+        raise HTTPException(400, str(e))
+    except Exception:
+        raise HTTPException(400, "分片编码异常")
+    return {"received": received}
+
+
+@app.post("/api/ingest/finish")
+def ingest_finish(req: IngestTaskReq):
+    """分块上传：第 3 步，触发后台识别并立即返回（不等待 OCR）。"""
+    try:
+        return ingest.finish_task(req.task_id)
+    except KeyError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/ingest/task/{task_id}")
+def ingest_task(task_id: str):
+    """分块上传：第 4 步，短 GET 轮询识别状态与结果。"""
+    return ingest.task_state(task_id)
 
 
 @app.get("/api/ingest/last")
