@@ -41,8 +41,21 @@ def _save_upload(content: bytes, filename: str) -> str:
     return path
 
 
+OCR_MAX_SIDE = 2400  # 长边上限：超大拍照/长截图等比缩小，显著降低 OCR 耗时与上传体积
+
+
+def _fit_ocr_size(im):
+    """把超长图等比缩到长边不超过 OCR_MAX_SIDE；普通图片保持原样。"""
+    from PIL import Image
+    longest = max(im.size)
+    if longest > OCR_MAX_SIDE:
+        ratio = OCR_MAX_SIDE / longest
+        im = im.resize((max(1, int(im.width * ratio)), max(1, int(im.height * ratio))), Image.LANCZOS)
+    return im
+
+
 def _img_to_jpeg_b64(content: bytes) -> str:
-    """把任意图片统一转 JPEG base64，便于视觉模型处理。"""
+    """把任意图片统一转 JPEG base64，超大图等比缩小，便于视觉模型与 OCR 处理。"""
     from PIL import Image
     im = Image.open(io.BytesIO(content))
     if im.mode in ("RGBA", "P", "LA"):
@@ -51,6 +64,7 @@ def _img_to_jpeg_b64(content: bytes) -> str:
         im = bg
     else:
         im = im.convert("RGB")
+    im = _fit_ocr_size(im)
     buf = io.BytesIO()
     im.save(buf, format="JPEG", quality=88)
     return base64.b64encode(buf.getvalue()).decode("ascii")
@@ -85,9 +99,10 @@ def _local_ocr(images: list) -> str:
             im = bg
         else:
             im = im.convert("RGB")
-        # 窄长/小图适度放大 2 倍提升识别率，大图保持原样
+        # 窄长/小图适度放大 2 倍提升识别率，超大图等比缩小避免长时间等待
         if im.width < 900 and im.height < 600:
             im = im.resize((im.width * 2, im.height * 2), Image.LANCZOS)
+        im = _fit_ocr_size(im)
         res, _ = ocr(np.array(im))
         if not res:
             continue

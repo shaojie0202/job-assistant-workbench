@@ -22,14 +22,23 @@ const PAGE_TITLES = {
   settings: ['模型设置', '默认本地模型，兼容千问 / DeepSeek / 豆包 / Kimi'],
 };
 
-async function api(path, opts = {}) {
-  const r = await fetch(path, opts);
-  if (!r.ok) {
-    let msg = `HTTP ${r.status}`;
-    try { const d = await r.json(); msg = d.detail || msg; } catch (e) {}
-    throw new Error(msg);
+async function api(path, opts = {}, timeoutMs = 120000) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const r = await fetch(path, {...opts, signal: ctrl.signal});
+    if (!r.ok) {
+      let msg = `HTTP ${r.status}`;
+      try { const d = await r.json(); msg = d.detail || msg; } catch (e) {}
+      throw new Error(msg);
+    }
+    return await r.json();
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('请求超时（约 2 分钟），请重试或改用粘贴文字/图片');
+    throw e;
+  } finally {
+    clearTimeout(timer);
   }
-  return r.json();
 }
 
 let toastTimer = null;
@@ -106,6 +115,9 @@ function bindIngest(prefix) {
     const my = ++_ingestSeq[prefix];
     _ingestPending[prefix] = true;
     setNote(prefix + 'FileNote', `正在解析 ${f.name} ...`);
+    const slowTimer = setTimeout(() => {
+      if (my === _ingestSeq[prefix]) setNote(prefix + 'FileNote', '图片较大或首次加载本地识别引擎，仍在识别中，请稍候…');
+    }, 12000);
     const fd = new FormData();
     fd.append('file', f);
     try {
@@ -120,6 +132,7 @@ function bindIngest(prefix) {
     } catch (e) {
       if (my === _ingestSeq[prefix]) setNote(prefix + 'FileNote', '解析失败：' + e.message, true);
     } finally {
+      clearTimeout(slowTimer);
       if (my === _ingestSeq[prefix]) _ingestPending[prefix] = false;
     }
     fileInput.value = '';

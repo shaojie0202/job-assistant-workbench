@@ -199,8 +199,9 @@ def open_storage_dir(req: StorageReq):
 
 # ==================== 内容导入 ====================
 @app.post("/api/ingest/file")
-async def ingest_file(file: UploadFile = File(...)):
-    content = await file.read()
+def ingest_file(file: UploadFile = File(...)):
+    # 使用同步路由，FastAPI 会在线程池执行 OCR，避免阻塞事件循环导致界面假死
+    content = file.file.read()
     if len(content) > 20 * 1024 * 1024:
         raise HTTPException(400, "文件超过 20MB")
     return ingest.extract_from_file(file.filename or "", content)
