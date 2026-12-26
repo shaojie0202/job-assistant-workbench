@@ -172,6 +172,31 @@ def wait_window_closed(marker: str):
 class ClientApi:
     """供前端调用的原生客户端能力（原生文件夹选择对话框等）。"""
 
+    def pick_file(self) -> str:
+        """打开系统文件选择对话框，返回选中文件的完整路径；取消返回空字符串。
+
+        由 Python 主线程直接弹出原生对话框，绕开 WebView2 内 <input type=file>
+        导致的文件选择框后 JS 回调冻结问题。
+        """
+        try:
+            import webview
+            wins = getattr(webview, "windows", [])
+            if not wins:
+                return ""
+            result = wins[0].create_file_dialog(
+                webview.OPEN_DIALOG,
+                allow_multiple=False,
+                file_types=(
+                    "支持的文件 (*.docx;*.doc;*.pdf;*.txt;*.md;*.markdown;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif)",
+                    "所有文件 (*.*)",
+                ),
+            )
+            if isinstance(result, (list, tuple)):
+                return str(result[0]) if result else ""
+            return str(result or "")
+        except Exception:
+            return ""
+
     def pick_folder(self) -> str:
         """打开系统文件夹选择对话框；返回选中目录，取消返回空字符串。"""
         try:

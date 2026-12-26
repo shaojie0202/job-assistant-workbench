@@ -159,6 +159,39 @@ def finish_task(task_id: str) -> dict:
     return task_state(task_id)
 
 
+def start_local_file_task(path: str) -> str:
+    """由原生文件对话框选中的本地路径直接创建后台识别任务，无需前端上传文件内容。"""
+    _purge_old_tasks()
+    tid = uuid.uuid4().hex
+    name = os.path.basename(path)
+    with _TASK_LOCK:
+        _UPLOAD_TASKS[tid] = {
+            "id": tid, "filename": name, "size": os.path.getsize(path),
+            "path": "", "received": 0, "status": "processing",
+            "text": "", "note": "", "image_count": 0, "time": 0, "error": "",
+            "started": time.time(),
+        }
+
+    def _run():
+        try:
+            with open(path, "rb") as f:
+                content = f.read()
+            res = extract_from_file(name, content)
+            with _TASK_LOCK:
+                _UPLOAD_TASKS[tid].update({
+                    "status": "done", "text": res.get("text", ""),
+                    "note": res.get("note", ""),
+                    "image_count": res.get("image_count", 0),
+                    "time": time.time(),
+                })
+        except Exception as e:
+            with _TASK_LOCK:
+                _UPLOAD_TASKS[tid].update({"status": "error", "error": str(e)[:200]})
+
+    threading.Thread(target=_run, daemon=True).start()
+    return tid
+
+
 def _fit_ocr_size(im):
     """把超长图等比缩到长边不超过 OCR_MAX_SIDE；普通图片保持原样。"""
     from PIL import Image

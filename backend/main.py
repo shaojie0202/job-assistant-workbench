@@ -67,6 +67,10 @@ class IngestTaskReq(BaseModel):
     task_id: str
 
 
+class LocalPathReq(BaseModel):
+    path: str
+
+
 class CaseReq(BaseModel):
     jd_text: str
     jd_info: dict | None = None
@@ -274,6 +278,17 @@ def ingest_finish(req: IngestTaskReq):
 def ingest_task(task_id: str):
     """分块上传：第 4 步，短 GET 轮询识别状态与结果。"""
     return ingest.task_state(task_id)
+
+
+@app.post("/api/ingest/local_path")
+def ingest_local_path(req: LocalPathReq):
+    """原生文件对话框选中本地路径后，后端直接读取并后台识别，不经前端上传大文件。"""
+    p = os.path.abspath(req.path)
+    if not os.path.isfile(p):
+        raise HTTPException(400, "文件不存在或无法访问")
+    if os.path.getsize(p) > 20 * 1024 * 1024:
+        raise HTTPException(400, "文件超过 20MB")
+    return {"task_id": ingest.start_local_file_task(p)}
 
 
 @app.get("/api/ingest/last")
