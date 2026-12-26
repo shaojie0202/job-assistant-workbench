@@ -16,9 +16,65 @@ import threading
 import subprocess
 import webbrowser
 import time
+import ctypes
 
 IS_FROZEN = getattr(sys, "frozen", False)
 APP_DIR = os.path.dirname(os.path.abspath(sys.executable if IS_FROZEN else __file__))
+_MUTEX_HANDLE = None
+
+
+def acquire_single_instance() -> bool:
+    """Windows 命名互斥锁：保证同一用户下始终只有一个客户端进程。
+
+    安装完成自动运行、用户双击快捷方式等并发启动时，第二个实例只把已有窗口
+    置前并退出，避免弹出多个窗口、同时争抢 WebView2 用户数据目录导致白屏。
+    """
+    global _MUTEX_HANDLE
+    if os.name != "nt":
+        return True
+    try:
+        kernel32 = ctypes.windll.kernel32
+        kernel32.CreateMutexW.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_wchar_p]
+        kernel32.CreateMutexW.restype = ctypes.c_void_p
+        name = "Local\\JobAssistant_SingleInstance_v1"
+        handle = kernel32.CreateMutexW(None, False, name)
+        if not handle:
+            return True
+        if kernel32.GetLastError() == 183:  # ERROR_ALREADY_EXISTS
+            kernel32.CloseHandle(handle)
+            focus_existing_window()
+            return False
+        _MUTEX_HANDLE = handle  # 保持句柄直到进程退出
+        return True
+    except Exception:
+        return True
+
+
+def focus_existing_window() -> None:
+    """把已运行的客户端窗口置前。"""
+    if os.name != "nt":
+        return
+    try:
+        user32 = ctypes.windll.user32
+        WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+        targets = []
+
+        def cb(hwnd, _):
+            if user32.IsWindowVisible(hwnd):
+                n = user32.GetWindowTextLengthW(hwnd)
+                if n:
+                    buf = ctypes.create_unicode_buffer(n + 1)
+                    user32.GetWindowTextW(hwnd, buf, n + 1)
+                    if "智能求职工作台" in buf.value:
+                        targets.append(hwnd)
+            return True
+
+        user32.EnumWindows(WNDENUMPROC(cb), 0)
+        if targets:
+            user32.ShowWindow(targets[0], 9)  # SW_RESTORE
+            user32.SetForegroundWindow(targets[0])
+    except Exception:
+        pass
 
 
 def _writable(path: str) -> bool:
@@ -215,29 +271,146 @@ class ClientApi:
             return ""
 
 
+_BRIDGE_JS = r"""
+(function initBridge() {
+  if (window.pywebview && window.pywebview.api && window.pywebview.api.pick_file) return;
+  if (!window.QWebChannel || !window.qt || !window.qt.webChannelTransport) {
+    setTimeout(initBridge, 100);
+    return;
+  }
+  try {
+    new QWebChannel(window.qt.webChannelTransport, function (channel) {
+      var native = channel.objects.native;
+      if (!native) return;
+      function wrap(fn) {
+        return function () {
+          return Promise.resolve(fn()).then(function (v) { return typeof v === 'string' ? v : ''; });
+        };
+      }
+      window.pywebview = {
+        api: {
+          pick_file: wrap(native.pick_file),
+          pick_folder: wrap(native.pick_folder)
+        }
+      };
+    });
+  } catch (e) {}
+})();
+"""
+
+
+def qt_window(url: str, title: str = "智能求职工作台") -> bool:
+    """用 PySide6/QtWebEngine 打开原生客户端窗口（内嵌 Chromium 内核，不启动浏览器）。
+
+    WebView2 运行时在部分 Windows 环境下会出现 0x80080005 / 白屏（连纯 HTML 都无法渲染），
+    QtWebEngine 为独立内嵌内核，稳定性更好，且通过 QWebChannel 提供原生文件/目录对话框。
+    """
+    try:
+        from PySide6.QtCore import QObject, QUrl, Slot
+        from PySide6.QtGui import QCursor, QGuiApplication
+        from PySide6.QtWebChannel import QWebChannel
+        from PySide6.QtWebEngineCore import QWebEngineScript, QWebEngineSettings
+        from PySide6.QtWebEngineWidgets import QWebEngineView
+        from PySide6.QtWidgets import QApplication, QFileDialog
+    except Exception:
+        return False
+
+    class NativeBridge(QObject):
+        def __init__(self, parent=None):
+            super().__init__(parent)
+            self._view = parent
+
+        @Slot(result=str)
+        def pick_file(self) -> str:
+            path, _ = QFileDialog.getOpenFileName(
+                self._view, "选择要导入的文件", "",
+                "支持的文件 (*.docx *.doc *.pdf *.txt *.md *.markdown *.png *.jpg *.jpeg *.webp *.bmp *.gif);;所有文件 (*.*)"
+            )
+            return path or ""
+
+        @Slot(result=str)
+        def pick_folder(self) -> str:
+            d = QFileDialog.getExistingDirectory(self._view, "选择文件存储位置")
+            return d or ""
+
+    try:
+        app = QApplication.instance() or QApplication(sys.argv)
+        view = QWebEngineView()
+        view.setWindowTitle(title)
+        view.setMinimumSize(980, 640)
+        # 多显示器环境下 Qt 可能把首个窗口放到副屏（用户看不到），这里强制居中到
+        # Windows 主屏（SM_CXSCREEN/SM_CYSCREEN 对应的显示器），其次取鼠标所在屏幕。
+        screen = None
+        if os.name == "nt":
+            pw = ctypes.windll.user32.GetSystemMetrics(0)
+            ph = ctypes.windll.user32.GetSystemMetrics(1)
+            for s in QGuiApplication.screens():
+                g = s.geometry()
+                if g.width() == pw and g.height() == ph:
+                    screen = s
+                    break
+        if screen is None:
+            screen = QGuiApplication.screenAt(QCursor.pos()) or QGuiApplication.primaryScreen()
+        if screen:
+            g = screen.availableGeometry()
+            w, h = min(1360, g.width() - 40), min(900, g.height() - 40)
+            view.resize(w, h)
+            view.move(g.left() + (g.width() - w) // 2, g.top() + (g.height() - h) // 2)
+        else:
+            view.resize(1360, 900)
+        page = view.page()
+        settings = page.settings()
+        settings.setAttribute(QWebEngineSettings.LocalStorageEnabled, True)
+        settings.setAttribute(QWebEngineSettings.JavascriptEnabled, True)
+        # 注入 qwebchannel.js（Qt 资源），否则 window.QWebChannel 不存在
+        script = QWebEngineScript()
+        script.setSourceUrl(QUrl("qrc:///qtwebchannel/qwebchannel.js"))
+        script.setInjectionPoint(QWebEngineScript.DocumentReady)
+        script.setRunsOnSubFrames(True)
+        script.setWorldId(QWebEngineScript.MainWorld)
+        page.scripts().insert(script)
+        channel = QWebChannel(page)
+        channel.registerObject("native", NativeBridge(view))
+        page.setWebChannel(channel)
+        page.loadFinished.connect(lambda _ok: page.runJavaScript(_BRIDGE_JS))
+        view.load(QUrl(url))
+        view.show()
+        app.exec()
+        return True
+    except Exception as e:
+        _log_crash(resolve_data_dir(), "QtWebEngine window failed: " + repr(e))
+        return False
+
+
 def native_window(url: str, title: str = "智能求职工作台") -> bool:
-    """用 pywebview 打开原生窗口（内嵌 WebView2，不启动浏览器）。正常关闭返回 True；
-    pywebview 不可用或初始化失败返回 False，由调用方走备用方案。"""
+    """优先打开 PySide6/QtWebEngine 原生窗口；不可用时退回 pywebview/WebView2。"""
+    if qt_window(url, title):
+        return True
     try:
         import webview
     except Exception:
         return False
     api = ClientApi()
+    cache = os.path.join(os.environ.get("LOCALAPPDATA", APP_DIR), "JobAssistant", "webview_data")
+    try:
+        os.makedirs(cache, exist_ok=True)
+    except Exception:
+        cache = None
+    start_kwargs = {"gui": "edgechromium", "private_mode": False}
+    if cache:
+        start_kwargs["storage_path"] = cache
     try:
         webview.create_window(title, url, js_api=api, width=1360, height=900,
                               min_size=(980, 640), background_color="#ffffff")
-        webview.start(gui="edgechromium")
+        webview.start(**start_kwargs)
         return True
     except Exception:
-        try:
-            webview.create_window(title, url, js_api=api, width=1360, height=900)
-            webview.start()
-            return True
-        except Exception:
-            return False
+        return False
 
 
 def main():
+    if not acquire_single_instance():
+        return
     if IS_FROZEN:
         meipass = getattr(sys, "_MEIPASS", APP_DIR)
         if meipass not in sys.path:
