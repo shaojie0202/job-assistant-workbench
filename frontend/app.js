@@ -41,27 +41,24 @@ async function api(path, opts = {}, timeoutMs = 120000) {
   }
 }
 
-// 文件上传专用：XMLHttpRequest 带上传进度与强制超时，避免 WebView2 下 fetch 长时间无反馈
-function apiUpload(path, file, onProgress) {
-  return new Promise((resolve, reject) => {
-    const x = new XMLHttpRequest();
-    x.open('POST', path);
-    x.timeout = 90000;
-    x.upload.onprogress = (e) => {
-      if (onProgress && e.lengthComputable) onProgress(Math.round(e.loaded * 100 / e.total));
-    };
-    x.onload = () => {
-      let d;
-      try { d = JSON.parse(x.responseText); } catch (e) { return reject(new Error('服务端返回格式异常')); }
-      if (x.status >= 200 && x.status < 300) resolve(d);
-      else reject(new Error(d.detail || `HTTP ${x.status}`));
-    };
-    x.onerror = () => reject(new Error('网络中断，请重试'));
-    x.ontimeout = () => reject(new Error('解析超时（90 秒），请重试或改用粘贴文字/图片'));
-    const fd = new FormData();
-    fd.append('file', file);
-    x.send(fd);
+// 文件上传：走与「粘贴图片」一致的 FileReader + fetch(JSON) 通道
+// WebView2 下 FormData/XHR 上传大文件常出现回调不触发（后端已完成但前端无响应），故不再使用 multipart
+async function apiUpload(path, file, onProgress) {
+  if (file.size > 20 * 1024 * 1024) throw new Error('文件超过 20MB，请精简后重试');
+  if (onProgress) onProgress(10);
+  const b64 = await new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result || '').split(',')[1] || '');
+    r.onerror = () => reject(new Error('读取本地文件失败'));
+    r.readAsDataURL(file);
   });
+  if (!b64) throw new Error('读取本地文件为空');
+  if (onProgress) onProgress(100);
+  return await api(path, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({filename: file.name, content: b64}),
+  }, 180000);
 }
 
 // 页面异常/重开后，自动恢复服务端最近一次已完成的解析结果
@@ -157,12 +154,12 @@ function bindIngest(prefix) {
     try { sessionStorage.setItem('ja_pending_ingest', f.name); } catch (e) {}
     setNote(prefix + 'FileNote', `正在上传 ${f.name} ...`);
     const slowTimer = setTimeout(() => {
-      if (my === _ingestSeq[prefix]) setNote(prefix + 'FileNote', '图片较大或首次加载本地识别引擎，仍在识别中，请稍候…');
+      if (my === _ingestSeq[prefix]) setNote(prefix + 'FileNote', '文件较大或首次加载本地识别引擎，仍在识别中，请稍候…');
     }, 8000);
     try {
-      const r = await apiUpload('/api/ingest/file', f, (pct) => {
+      const r = await apiUpload('/api/ingest/file_b64', f, (pct) => {
         if (my === _ingestSeq[prefix]) {
-          setNote(prefix + 'FileNote', pct < 100 ? `正在上传 ${f.name} （${pct}%）...` : `正在识别 ${f.name} ...`);
+          setNote(prefix + 'FileNote', pct < 100 ? `正在读取 ${f.name} （${pct}%）...` : `正在识别 ${f.name} ...`);
         }
       });
       try { sessionStorage.removeItem('ja_pending_ingest'); } catch (e) {}
@@ -174,7 +171,22 @@ function bindIngest(prefix) {
       setNote(prefix + 'FileNote', r.note || `✓ 已提取 ${r.text.length} 字${r.image_count ? `（${r.image_count} 张图片）` : ''}`, !!r.note && !r.text);
       if (r.note) toast(r.note, true);
     } catch (e) {
-      if (my === _ingestSeq[prefix]) setNote(prefix + 'FileNote', '解析失败：' + e.message, true);
+      if (my !== _ingestSeq[prefix]) return;
+      // 超时/中断时向服务端确认是否其实已完成，避免「已识别但界面报超时」
+      let recovered = false;
+      try {
+        const last = await api('/api/ingest/last', {}, 5000);
+        if (last && last.text && last.filename &&
+            (last.filename === f.name || last.filename.endsWith('_' + f.name)) &&
+            Date.now() - last.time * 1000 < 10 * 60 * 1000) {
+          $(textId).value = last.text;
+          syncChars(textId, charsId);
+          setNote(prefix + 'FileNote', `✓ 已从服务端恢复识别结果：${last.filename}（${last.text.length} 字）`);
+          try { sessionStorage.removeItem('ja_pending_ingest'); } catch (_) {}
+          recovered = true;
+        }
+      } catch (_) {}
+      if (!recovered) setNote(prefix + 'FileNote', '解析失败：' + e.message, true);
     } finally {
       clearTimeout(slowTimer);
       if (my === _ingestSeq[prefix]) _ingestPending[prefix] = false;

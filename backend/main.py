@@ -3,6 +3,7 @@
 
 import os
 import sys
+import base64
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -44,6 +45,11 @@ class UrlReq(BaseModel):
 
 class ImagesReq(BaseModel):
     images: list[str]
+
+
+class FileB64Req(BaseModel):
+    filename: str
+    content: str
 
 
 class CaseReq(BaseModel):
@@ -205,6 +211,18 @@ def ingest_file(file: UploadFile = File(...)):
     if len(content) > 20 * 1024 * 1024:
         raise HTTPException(400, "文件超过 20MB")
     return ingest.extract_from_file(file.filename or "", content)
+
+
+@app.post("/api/ingest/file_b64")
+def ingest_file_b64(req: FileB64Req):
+    """与粘贴图片共用 JSON/fetch 通道，绕开 WebView2 下 FormData/XHR 上传回调卡住的问题。"""
+    try:
+        content = base64.b64decode(req.content.split(",", 1)[-1] if "," in req.content else req.content)
+    except Exception:
+        raise HTTPException(400, "文件内容编码异常，请重新选择文件")
+    if len(content) > 20 * 1024 * 1024:
+        raise HTTPException(400, "文件超过 20MB")
+    return ingest.extract_from_file(req.filename or "", content)
 
 
 @app.get("/api/ingest/last")
