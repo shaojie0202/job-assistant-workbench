@@ -10,6 +10,7 @@ let aiConfig = null;
 let providersMeta = [];
 let localModels = [];
 let hasVision = false;
+let ocrEndpoints = [];
 let interviewCaseId = null;
 
 const PAGE_TITLES = {
@@ -1154,6 +1155,7 @@ async function loadProviders() {
     aiConfig = d.config || {};
     localModels = d.local_models || [];
     hasVision = !!d.has_vision;
+    ocrEndpoints = d.ocr_endpoints || [];
     const name = (providersMeta.find(p => p.key === aiConfig.provider) || {}).name || '本地';
     $('footProvider').textContent = name.split('（')[0];
     $('providerGrid').innerHTML = providersMeta.map(p => `
@@ -1161,8 +1163,11 @@ async function loadProviders() {
         <div class="pc-name">${esc(p.name)} ${p.key === 'local' ? '<span class="ai-badge ok">默认</span>' : ''}</div>
         <div class="pc-note">${esc(p.note)}</div>
       </div>`).join('');
-    $('visionStatus').textContent = hasVision ? '🖼️ 视觉模型可用（另有本地离线 OCR 兜底）' : '🖼️ 本地离线 OCR 可用；切换视觉模型可进一步提升精度';
+    $('visionStatus').textContent = (aiConfig.ocr && aiConfig.ocr.engine === 'baidu')
+      ? '当前图片识别：百度 OCR（异常时自动回退本地）'
+      : (hasVision ? '🖼️ 视觉模型可用（另有本地离线 OCR 兜底）' : '🖼️ 本地离线 OCR 可用；切换视觉模型可进一步提升精度');
     renderProviderConfig();
+    renderOcrConfig();
     renderQaStatus();
   } catch (e) { toast('加载模型设置失败：' + e.message, true); }
 }
@@ -1222,6 +1227,68 @@ $('aiTestBtn').onclick = async () => {
     const r = await api('/api/ai/test', {method:'POST'});
     $('aiTestResult').textContent = r.ok ? `✓ 连接正常：${r.reply}` : `✗ 连接失败：${r.error}`;
   } catch (e) { $('aiTestResult').textContent = '测试失败：' + e.message; }
+};
+
+// ==================== 百度 OCR 接口选项 ====================
+function renderOcrConfig() {
+  const ocr = aiConfig.ocr || {};
+  const engine = ocr.engine || 'local';
+  const eps = ocrEndpoints.length ? ocrEndpoints : [
+    {key: 'accurate', name: '通用文字识别（高精度含位置版）'},
+    {key: 'accurate_basic', name: '通用文字识别（高精度版）'},
+    {key: 'general_basic', name: '通用文字识别（标准版）'},
+  ];
+  const epOpts = eps.map(e => `<option value="${esc(e.key)}" ${e.key === (ocr.baidu_endpoint || 'accurate') ? 'selected' : ''}>${esc(e.name)}</option>`).join('');
+  $('ocrStatus').textContent = engine === 'baidu'
+    ? (ocr.baidu_api_key_set && ocr.baidu_secret_key_set ? '🟢 百度 OCR 已启用' : '🟡 已选百度 OCR，尚未填写密钥')
+    : '🖼️ 本地高清 OCR（无需密钥）';
+  $('ocrConfig').innerHTML = `
+    <div class="field"><label>识别引擎</label>
+      <select id="cfgOcrEngine">
+        <option value="local" ${engine === 'local' ? 'selected' : ''}>本地离线 OCR（视觉模型优先，免费）</option>
+        <option value="baidu" ${engine === 'baidu' ? 'selected' : ''}>百度 OCR（云端高精度，需 API Key）</option>
+      </select>
+    </div>
+    <div id="baiduOcrFields" style="${engine === 'baidu' ? '' : 'display:none'}">
+      <div class="field"><label>百度接口</label><select id="cfgOcrEndpoint">${epOpts}</select></div>
+      <div class="field"><label>API Key</label><input type="password" id="cfgBaiduAk" value="${ocr.baidu_api_key_set ? '已配置' : ''}" placeholder="百度智能云应用的 API Key"></div>
+      <div class="field"><label>Secret Key</label><input type="password" id="cfgBaiduSk" value="${ocr.baidu_secret_key_set ? '已配置' : ''}" placeholder="百度智能云应用的 Secret Key"></div>
+      <div class="note">获取方式：百度智能云控制台 →「文字识别」→ 创建应用 → 查看 API Key / Secret Key。密钥仅保存在本机数据目录，输入框留空保存不会清除已填密钥；百度 OCR 不可用时自动回退视觉模型或本地 OCR。</div>
+    </div>`;
+  $('cfgOcrEngine').onchange = (e) => { $('baiduOcrFields').style.display = e.target.value === 'baidu' ? '' : 'none'; };
+}
+
+$('ocrSaveBtn').onclick = async () => {
+  const body = {
+    provider: aiConfig.provider || 'local',
+    temperature: parseFloat($('aiTemp').value),
+    ocr: {
+      engine: $('cfgOcrEngine').value,
+      baidu_endpoint: $('cfgOcrEndpoint') ? $('cfgOcrEndpoint').value : 'accurate',
+      baidu_api_key: $('cfgBaiduAk') ? $('cfgBaiduAk').value.trim() : '',
+      baidu_secret_key: $('cfgBaiduSk') ? $('cfgBaiduSk').value.trim() : '',
+    },
+  };
+  try {
+    await api('/api/ai/config', {method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)});
+    toast('✓ OCR 设置已保存');
+    await loadProviders();
+  } catch (e) { toast('保存失败：' + e.message, true); }
+};
+
+$('ocrTestBtn').onclick = async () => {
+  $('ocrTestResult').textContent = '正在测试百度 OCR...';
+  try {
+    const r = await api('/api/ocr/test', {
+      method:'POST', headers:{'Content-Type':'application/json'},
+      body: JSON.stringify({
+        api_key: $('cfgBaiduAk') ? $('cfgBaiduAk').value.trim() : '',
+        secret_key: $('cfgBaiduSk') ? $('cfgBaiduSk').value.trim() : '',
+        endpoint: $('cfgOcrEndpoint') ? $('cfgOcrEndpoint').value : 'accurate',
+      }),
+    });
+    $('ocrTestResult').textContent = r.ok ? r.message : `✗ ${r.error}`;
+  } catch (e) { $('ocrTestResult').textContent = '测试失败：' + e.message; }
 };
 
 // ==================== 数据存储位置 ====================

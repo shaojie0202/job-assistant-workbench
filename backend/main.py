@@ -15,6 +15,7 @@ from pydantic import BaseModel
 import paths
 import db
 import ai_client
+import baidu_ocr
 import ingest
 import resume_editor
 import resume_pdf
@@ -116,7 +117,14 @@ class AIConfigReq(BaseModel):
     local: dict | None = None
     api: dict | None = None
     keys: dict | None = None
+    ocr: dict | None = None
     temperature: float = 0.3
+
+
+class OCRTestReq(BaseModel):
+    api_key: str = ""
+    secret_key: str = ""
+    endpoint: str = "accurate"
 
 
 class StorageReq(BaseModel):
@@ -137,9 +145,15 @@ app.mount("/exports", StaticFiles(directory=EXPORT_DIR), name="exports")
 @app.get("/api/providers")
 def providers():
     cfg = ai_client.load_config()
+    safe = dict(cfg)
+    ocr = dict(cfg.get("ocr") or {})
+    ocr["baidu_api_key"] = "已配置" if ocr.get("baidu_api_key") else ""
+    ocr["baidu_secret_key"] = "已配置" if ocr.get("baidu_secret_key") else ""
+    safe["ocr"] = ocr
     return {
         "providers": ai_client.list_providers(),
-        "config": cfg,
+        "config": safe,
+        "ocr_endpoints": [{"key": k, "name": v[0]} for k, v in baidu_ocr.ENDPOINTS.items()],
         "local_models": ai_client.list_local_models(),
         "has_vision": ai_client.has_vision(cfg),
     }
@@ -155,6 +169,13 @@ def get_ai_config():
         safe["api"]["api_key"] = ""
     else:
         safe["api"]["api_key_set"] = False
+    ocr = dict(cfg.get("ocr") or {})
+    ocr["baidu_api_key_set"] = bool(ocr.get("baidu_api_key"))
+    ocr["baidu_secret_key_set"] = bool(ocr.get("baidu_secret_key"))
+    ocr["baidu_api_key"] = ""
+    ocr["baidu_secret_key"] = ""
+    safe["ocr"] = ocr
+    safe["ocr_endpoints"] = [{"key": k, "name": v[0]} for k, v in baidu_ocr.ENDPOINTS.items()]
     safe["providers"] = ai_client.list_providers()
     safe["local_models"] = ai_client.list_local_models()
     safe["has_vision"] = ai_client.has_vision(cfg)
@@ -178,14 +199,39 @@ def set_ai_config(req: AIConfigReq):
         for k, v in req.keys.items():
             if v and v != "已配置":
                 cfg.setdefault("keys", {})[k] = v
+    if req.ocr:
+        ocr = cfg.setdefault("ocr", {})
+        for k, v in req.ocr.items():
+            if k in ("baidu_api_key", "baidu_secret_key") and (not v or v == "已配置"):
+                continue  # 留空或「已配置」时保留原密钥，避免覆盖
+            ocr[k] = v
     cfg["temperature"] = req.temperature
     ai_client.save_config(cfg)
-    return {"ok": True, "config": cfg, "has_vision": ai_client.has_vision(cfg)}
+    safe = dict(cfg)
+    api_safe = dict(cfg.get("api") or {})
+    if api_safe.get("api_key"):
+        api_safe["api_key"] = "已配置"
+    safe["api"] = api_safe
+    ocr_safe = dict(cfg.get("ocr") or {})
+    ocr_safe["baidu_api_key"] = "已配置" if ocr_safe.get("baidu_api_key") else ""
+    ocr_safe["baidu_secret_key"] = "已配置" if ocr_safe.get("baidu_secret_key") else ""
+    safe["ocr"] = ocr_safe
+    return {"ok": True, "config": safe, "has_vision": ai_client.has_vision(cfg)}
 
 
 @app.post("/api/ai/test")
 def test_ai():
     return ai_client.test_connection()
+
+
+@app.post("/api/ocr/test")
+def test_baidu_ocr(req: OCRTestReq):
+    """测试百度 OCR 凭据与接口连通性；留空则使用已保存的配置。"""
+    cfg = ai_client.load_config().get("ocr") or {}
+    ak = (req.api_key or "").strip() or str(cfg.get("baidu_api_key") or "")
+    sk = (req.secret_key or "").strip() or str(cfg.get("baidu_secret_key") or "")
+    ep = (req.endpoint or "").strip() or str(cfg.get("baidu_endpoint") or "accurate")
+    return baidu_ocr.test_connection(ak, sk, ep)
 
 
 # ==================== 数据存储位置设置 ====================

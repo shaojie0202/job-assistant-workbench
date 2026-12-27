@@ -19,6 +19,7 @@ import requests
 from bs4 import BeautifulSoup
 
 import ai_client
+import baidu_ocr
 import paths
 
 UPLOAD_DIR = paths.data_path("uploads")
@@ -345,6 +346,15 @@ def _merge_wrapped_lines(text: str) -> str:
     return "\n".join(out)
 
 
+def _append_unique_lines(all_lines: list, new_lines: list):
+    """去除相邻条带重叠区造成的重复行。"""
+    for line in new_lines:
+        if all_lines and (line == all_lines[-1] or
+                          (len(line) >= 8 and (line in all_lines[-1] or all_lines[-1] in line))):
+            continue
+        all_lines.append(line)
+
+
 def _local_ocr(images: list) -> str:
     """本地离线 OCR：长图切条保持原始字号 + 轻度增强 + 自适应行排序。"""
     import numpy as np
@@ -356,28 +366,54 @@ def _local_ocr(images: list) -> str:
         im = _to_rgb(Image.open(io.BytesIO(raw)))
         for strip in _split_tall_image(im):
             res, _ = ocr(np.array(_enhance_for_ocr(strip)))
-            for line in _order_lines(res):
-                # 去除相邻条带重叠区产生的重复行
-                if all_lines and (line == all_lines[-1] or
-                                  (len(line) >= 8 and (line in all_lines[-1] or all_lines[-1] in line))):
-                    continue
-                all_lines.append(line)
+            _append_unique_lines(all_lines, _order_lines(res))
+    return _merge_wrapped_lines("\n".join(all_lines))
+
+
+def _baidu_ocr(images: list, cfg: dict) -> str:
+    """百度 OCR：长图按原宽度切条逐条送云端识别，失败时抛错由上层回退。"""
+    from PIL import Image
+
+    ocfg = cfg.get("ocr") or {}
+    ak = str(ocfg.get("baidu_api_key") or "").strip()
+    sk = str(ocfg.get("baidu_secret_key") or "").strip()
+    ep = str(ocfg.get("baidu_endpoint") or "accurate")
+    all_lines = []
+    for raw in images:
+        im = _to_rgb(Image.open(io.BytesIO(raw)))
+        for strip in _split_tall_image(im):
+            buf = io.BytesIO()
+            strip.save(buf, format="JPEG", quality=92)
+            text = baidu_ocr.recognize(buf.getvalue(), ak, sk, ep)
+            _append_unique_lines(all_lines, [x.strip() for x in text.splitlines() if x.strip()])
     return _merge_wrapped_lines("\n".join(all_lines))
 
 
 def _ocr_images(images: list, cfg=None) -> tuple[str, str]:
-    """优先视觉模型 OCR，失败或无视觉模型时自动回退高清分块本地 OCR。返回 (text, note)。"""
+    """按设置选择 OCR 引擎：百度 OCR（可选）→ 视觉模型 → 高清分块本地 OCR。返回 (text, note)。"""
     cfg = cfg or ai_client.load_config()
     raws = _as_image_bytes(images)
     if not raws:
         return "", "未识别到图片"
+
+    ocr_cfg = cfg.get("ocr") or {}
+    baidu_err = ""
+    if ocr_cfg.get("engine") == "baidu":
+        try:
+            text = _baidu_ocr(raws, cfg)
+            if text and text.strip():
+                return text.strip(), "ℹ️ 已使用百度 OCR 识别，可核对后编辑。"
+            baidu_err = "百度 OCR 未识别到文字"
+        except Exception as e:
+            baidu_err = str(e)[:160]
 
     if ai_client.has_vision(cfg):
         try:
             b64s = [_img_to_jpeg_b64(r) for r in raws]
             text = ai_client.vision_chat(OCR_PROMPT, b64s, cfg)
             if text and text.strip():
-                return text.strip(), ""
+                note = f"ℹ️ 百度 OCR 不可用（{baidu_err}），已改用视觉模型识别。" if baidu_err else ""
+                return text.strip(), note
         except Exception:
             pass  # 视觉模型不可用时自动回退本地 OCR
 
@@ -387,7 +423,9 @@ def _ocr_images(images: list, cfg=None) -> tuple[str, str]:
         return "", f"图片识别失败：{str(e)[:160]}。请尝试重新截图或直接粘贴文字。"
 
     if text:
-        return text, "ℹ️ 已使用高清分块本地 OCR 识别（长图不压缩），可核对后编辑；切换视觉模型可进一步提升复杂排版识别精度。"
+        note = (f"ℹ️ 百度 OCR 不可用（{baidu_err}），已自动回退本地高清 OCR。" if baidu_err
+                else "ℹ️ 已使用高清分块本地 OCR 识别（长图不压缩），可核对后编辑；切换视觉模型可进一步提升复杂排版识别精度。")
+        return text, note
     return "", "未从图片中识别到文字，请换一张更清晰的截图，或直接粘贴文字。"
 
 

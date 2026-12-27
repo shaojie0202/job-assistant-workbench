@@ -81,6 +81,12 @@ DEFAULT_CONFIG = {
         "api_key": "",
     },
     "keys": {},           # provider -> api_key，切换厂商互不覆盖
+    "ocr": {
+        "engine": "local",        # local（视觉模型/本地离线）| baidu（百度 OCR）
+        "baidu_endpoint": "accurate",
+        "baidu_api_key": "",
+        "baidu_secret_key": "",
+    },
     "temperature": 0.3,
     "fallback_to_rule": True,
 }
